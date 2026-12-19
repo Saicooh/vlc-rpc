@@ -4,6 +4,7 @@ import type { AppConfig } from "@shared/config/app-config"
 import { app } from "electron"
 
 export const LOGIN_LAUNCH_ARG = "--launch-at-login"
+const LOGIN_ARGUMENTS = [LOGIN_LAUNCH_ARG, "--autostart", "--startup", "--autorun"]
 export const START_MINIMIZED_ARG = "--start-minimized"
 
 export function shouldStartHidden(
@@ -22,6 +23,10 @@ export function shouldStartHidden(
 }
 
 export class Startup {
+	public static wasLaunchedAtLogin(): boolean {
+		return process.argv.slice(1).some((arg) => LOGIN_ARGUMENTS.includes(arg.toLowerCase()))
+	}
+
 	/**
 	 * The install kind is decided once in the composition root and handed to
 	 * everything that asks. Reading it off the executable path was a guess that

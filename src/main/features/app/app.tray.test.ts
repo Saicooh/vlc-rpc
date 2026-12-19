@@ -4,13 +4,14 @@ import type { MenuItemConstructorOptions } from "electron"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Startup } from "./app.startup"
 
-const { store, captured } = vi.hoisted(() => ({
+const { store, captured, createTray, createFromPath } = vi.hoisted(() => ({
 	store: { value: {} as Record<string, unknown> },
 	captured: {
 		template: [] as MenuItemConstructorOptions[],
-		failTray: false,
 		languageListeners: new Set<() => void>(),
 	},
+	createTray: vi.fn(),
+	createFromPath: vi.fn(() => ({ isEmpty: () => false })),
 }))
 
 vi.mock("@main/core/logger", () => ({
@@ -40,7 +41,8 @@ vi.mock("@main/core/config", () => ({
 
 vi.mock("@electron-toolkit/utils", () => ({ is: { dev: true } }))
 
-vi.mock("../../../../resources/icons/16x16.png?asset", () => ({ default: "icon.png" }))
+vi.mock("../../../../resources/icons/16x16.png?asset", () => ({ default: "16x16.png" }))
+vi.mock("../../../../resources/icons/32x32.png?asset", () => ({ default: "32x32.png" }))
 
 // The presence barrel, reached through the discord barrel, opens its own Conf store.
 vi.mock("electron-conf/main", () => ({
@@ -55,8 +57,9 @@ vi.mock("electron-conf/main", () => ({
 vi.mock("electron", () => ({
 	Tray: class {
 		constructor() {
-			if (captured.failTray) throw new Error("No tray host")
+			createTray()
 		}
+
 		setIgnoreDoubleClickEvents(): void {}
 		setToolTip(): void {}
 		setContextMenu(): void {}
@@ -80,7 +83,7 @@ vi.mock("electron", () => ({
 		getVersion: () => "0.0.0-test",
 	},
 	nativeImage: {
-		createFromPath: () => ({ isEmpty: () => false }),
+		createFromPath,
 		createFromBuffer: () => ({}),
 	},
 	powerMonitor: { on: () => {} },
@@ -138,7 +141,7 @@ function rpcItem(): MenuItemConstructorOptions {
 // while that clock is still the one holding its handles.
 beforeEach(() => {
 	vi.useFakeTimers()
-	captured.failTray = false
+	createFromPath.mockClear()
 })
 
 afterEach(() => {
@@ -146,17 +149,40 @@ afterEach(() => {
 		tray.dispose()
 	}
 	vi.useRealTimers()
+	createTray.mockReset()
+	vi.unstubAllGlobals()
 	store.value = {}
 })
 
-describe("Tray Rich Presence entry", () => {
-	it("settles readiness when both tray creation attempts fail", async () => {
-		captured.failTray = true
-		const { tray } = makeTray()
-
-		await expect(tray.whenReady()).resolves.toBeUndefined()
-		expect(tray.isAvailable()).toBe(false)
+it("finishes initialization when both tray attempts fail", async () => {
+	createTray.mockImplementation(() => {
+		throw new Error("No system tray")
 	})
+	const { tray } = makeTray()
+	const ready = vi.fn()
+
+	void tray.whenReady().then(ready)
+	await vi.advanceTimersByTimeAsync(0)
+
+	expect(createTray).toHaveBeenCalledTimes(2)
+	expect(ready).toHaveBeenCalledOnce()
+	expect(tray.isAvailable()).toBe(false)
+})
+
+describe("Tray icon size", () => {
+	it.each([
+		["linux", 32],
+		["win32", 16],
+		["darwin", 16],
+	] as const)("loads the %s icon at %ipx", (platform, size) => {
+		vi.stubGlobal("process", { ...process, platform })
+		makeTray()
+
+		expect(createFromPath).toHaveBeenCalledWith(`${size}x${size}.png`)
+	})
+})
+
+describe("Tray Rich Presence entry", () => {
 	it("agrees with the client while the presence is enabled", () => {
 		const { discord } = makeTray()
 

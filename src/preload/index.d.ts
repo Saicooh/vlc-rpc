@@ -76,6 +76,7 @@ declare global {
 				close: () => Promise<void>
 				isMaximized: () => Promise<boolean>
 				isVisible: () => Promise<boolean>
+				setDraft: (dirty: boolean) => Promise<void>
 				getPlatform: () => Promise<string>
 				setStartWithSystem: (enabled: boolean) => Promise<boolean>
 				onMaximizedChange: (callback: (isMaximized: boolean) => void) => () => void

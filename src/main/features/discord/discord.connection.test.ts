@@ -144,14 +144,16 @@ describe("Discord connection cleanup", () => {
 		const client = new Client({ now: () => Date.now() })
 		expect(await client.connect()).toBe(false)
 
-		await vi.advanceTimersByTimeAsync(5000 * 11)
+		for (let attempt = 0; attempt < 11; attempt++) {
+			await vi.advanceTimersToNextTimerAsync()
+		}
 		expect(fakes.instances).toHaveLength(12)
-		for (const rpc of fakes.instances.slice(0, -1) as FakeRpc[]) {
+		for (const rpc of fakes.instances as FakeRpc[]) {
 			expect(rpc.destroy).toHaveBeenCalledOnce()
 		}
 
 		fakes.failLogin = false
-		await vi.advanceTimersByTimeAsync(5000)
+		await vi.advanceTimersToNextTimerAsync()
 		expect(client.isConnected()).toBe(true)
 		await client.close()
 		expect(vi.getTimerCount()).toBe(0)

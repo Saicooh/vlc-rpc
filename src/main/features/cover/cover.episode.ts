@@ -8,6 +8,8 @@ import { parse, takeTrailingSeason } from "@main/features/catalog/catalog.parser
 import type { CatalogResult } from "@main/features/catalog/catalog.types"
 import type { VlcStatus } from "@shared/vlc/vlc.types"
 
+import type { Uploader } from "./cover.uploader"
+
 const TVMAZE_SEARCH = "https://api.tvmaze.com/singlesearch/shows?q="
 const REQUEST_TIMEOUT_MS = 4000
 const CAPTURE_TIMEOUT_MS = 20000
@@ -136,9 +138,7 @@ export class EpisodeThumbnailResolver implements EpisodeThumbnailLookup {
 	private readonly inflight = new Map<string, Promise<string | null>>()
 
 	constructor(
-		private readonly uploader: {
-			uploadImage: (image: Buffer, filename: string, expiryHours?: number) => Promise<string | null>
-		},
+		private readonly uploader: Pick<Uploader, "uploadImage">,
 		private readonly capture: (
 			status: VlcStatus,
 			position?: number,
@@ -212,7 +212,7 @@ export class EpisodeThumbnailResolver implements EpisodeThumbnailLookup {
 		if (!frame || !this.uploadsEnabled() || !(await this.contentAllowed(status))) return null
 		try {
 			const uploaded = await this.uploader.uploadImage(frame, "episode.jpg", 24)
-			return this.uploadsEnabled() && webUrl(uploaded) ? uploaded : null
+			return this.uploadsEnabled() && uploaded && webUrl(uploaded.url) ? uploaded.url : null
 		} catch (error) {
 			logger.warn(`Episode thumbnail upload failed: ${error}`)
 			return null

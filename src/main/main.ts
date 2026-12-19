@@ -23,13 +23,13 @@ declare global {
 	namespace Electron {
 		interface App {
 			isQuitting: boolean
-			wasLaunchedAtStartup: boolean
 		}
 	}
 }
 
 app.isQuitting = false
-app.wasLaunchedAtStartup = false
+// Release GPU resources while the app runs in the tray.
+app.disableHardwareAcceleration()
 
 const gotTheLock = app.requestSingleInstanceLock()
 
@@ -37,8 +37,6 @@ if (!gotTheLock) {
 	logger.info("Another instance is already running. Quitting this one.")
 	app.quit()
 } else {
-	app.wasLaunchedAtStartup = process.argv.includes(App.LOGIN_LAUNCH_ARG)
-
 	// Assigned once the composition root below runs inside whenReady(). A
 	// second-instance launch that beats it finds undefined and no-ops.
 	let window: App.Window | undefined
@@ -62,7 +60,7 @@ if (!gotTheLock) {
 			platform: process.platform,
 			arch: process.arch,
 			argv: process.argv,
-			wasLaunchedAtStartup: app.wasLaunchedAtStartup,
+			wasLaunchedAtStartup: App.Startup.wasLaunchedAtLogin(),
 		})
 
 		electronApp.setAppUserModelId("com.valentinmarquez.vlcdiscordrp")
@@ -135,7 +133,7 @@ if (!gotTheLock) {
 			musicLocator,
 			identifier,
 		)
-		const artwork = new Artwork.Resolver(cover, musicResolver)
+		const artwork = new Artwork.Resolver(cover, musicResolver, uploadsEnabled)
 		// The music resolver a third time, for its narrowest question: audio text
 		// is built from tags, and a file that carries none has only what the user
 		// typed to build it from.
@@ -153,7 +151,7 @@ if (!gotTheLock) {
 
 		// The tray/window cycle, resolved in fixed order
 		tray = new App.Tray(startup, discord)
-		window = new App.Window(discord, tray)
+		window = new App.Window(discord, tray, () => imageProxy.clear())
 		tray.setWindow(window)
 
 		// Handlers, one per feature
@@ -213,9 +211,7 @@ if (!gotTheLock) {
 		app.on("browser-window-created", (_, browserWindow) => {
 			optimizer.watchWindowShortcuts(browserWindow)
 
-			// Closing the window destroys it unless it minimizes to the tray, and
-			// opening it again builds another. Handing the updater only the first
-			// one left every later window with no way to hear about a release.
+			// Reopening from the tray creates a new window that needs update notifications.
 			updater.setMainWindow(browserWindow)
 		})
 

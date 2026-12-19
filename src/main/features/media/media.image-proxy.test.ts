@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@main/core/logger", () => ({
-	logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+	logger: { info: () => {}, warn: () => {}, error: () => {} },
 }))
 
 import { ImageProxy } from "./media.image-proxy"
@@ -114,7 +114,7 @@ describe("ImageProxy cache", () => {
 		expect(await new ImageProxy().getImageAsDataUrl("https://example.test/stream.png")).toBeNull()
 		expect(cancel).toHaveBeenCalledOnce()
 	})
-	it("evicts the least recently used image after fifty distinct sources", async () => {
+	it("evicts the least recently used image after twenty distinct sources", async () => {
 		const fetchImage = vi.fn(
 			async () =>
 				new Response(new Uint8Array([1, 2, 3]), {
@@ -125,13 +125,99 @@ describe("ImageProxy cache", () => {
 		const proxy = new ImageProxy()
 		const source = (index: number) => `https://example.test/${index}.png`
 
-		for (let index = 0; index < 50; index++) await proxy.getImageAsDataUrl(source(index))
+		for (let index = 0; index < 20; index++) await proxy.getImageAsDataUrl(source(index))
 		await proxy.getImageAsDataUrl(source(0))
-		await proxy.getImageAsDataUrl(source(50))
+		await proxy.getImageAsDataUrl(source(20))
 		await proxy.getImageAsDataUrl(source(0))
-		expect(fetchImage).toHaveBeenCalledTimes(51)
+		expect(fetchImage).toHaveBeenCalledTimes(21)
 
 		await proxy.getImageAsDataUrl(source(1))
-		expect(fetchImage).toHaveBeenCalledTimes(52)
+		expect(fetchImage).toHaveBeenCalledTimes(22)
+	})
+})
+
+describe("ImageProxy cache bounds", () => {
+	const mockFetch = vi.fn()
+
+	function imageResponse(body: string, contentType = "image/png"): Response {
+		return new Response(Buffer.from(body), {
+			status: 200,
+			headers: { "content-type": contentType },
+		})
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers()
+		vi.setSystemTime(new Date("2026-01-01T00:00:00Z"))
+		mockFetch.mockReset()
+		vi.stubGlobal("fetch", mockFetch)
+	})
+
+	it("reuses cached images and refreshes LRU order on hit", async () => {
+		mockFetch.mockImplementation(async (url: string) => imageResponse(`img:${url}`))
+		const proxy = new ImageProxy(2, 3600)
+
+		const a1 = await proxy.getImageAsDataUrl("https://example.com/a.png")
+		await proxy.getImageAsDataUrl("https://example.com/b.png")
+		// Touch a so b becomes least recently used.
+		const a2 = await proxy.getImageAsDataUrl("https://example.com/a.png")
+		expect(a2).toBe(a1)
+		expect(mockFetch).toHaveBeenCalledTimes(2)
+
+		// Adding c evicts b, not a.
+		await proxy.getImageAsDataUrl("https://example.com/c.png")
+		expect(mockFetch).toHaveBeenCalledTimes(3)
+
+		await proxy.getImageAsDataUrl("https://example.com/a.png")
+		expect(mockFetch).toHaveBeenCalledTimes(3)
+
+		await proxy.getImageAsDataUrl("https://example.com/b.png")
+		expect(mockFetch).toHaveBeenCalledTimes(4)
+	})
+
+	it("drops expired entries after the TTL elapses", async () => {
+		mockFetch.mockImplementation(async () => imageResponse("payload"))
+		const proxy = new ImageProxy(5, 60)
+
+		await proxy.getImageAsDataUrl("https://example.com/cover.png")
+		expect(mockFetch).toHaveBeenCalledTimes(1)
+
+		vi.advanceTimersByTime(61_000)
+
+		await proxy.getImageAsDataUrl("https://example.com/cover.png")
+		expect(mockFetch).toHaveBeenCalledTimes(2)
+	})
+
+	it("does not refill a closed window’s cache from a late download", async () => {
+		let finish!: (response: Response) => void
+		mockFetch.mockImplementationOnce(
+			() =>
+				new Promise<Response>((resolve) => {
+					finish = resolve
+				}),
+		)
+		mockFetch.mockImplementation(async () => imageResponse("reopened"))
+		const proxy = new ImageProxy()
+		const url = "https://example.com/cover.png"
+		const old = proxy.getImageAsDataUrl(url)
+		proxy.clear()
+		const current = await proxy.getImageAsDataUrl(url)
+		finish(imageResponse("old"))
+		await old
+		expect(await proxy.getImageAsDataUrl(url)).toBe(current)
+		expect(mockFetch).toHaveBeenCalledTimes(2)
+	})
+
+	it("evicts all entries when cleared", async () => {
+		mockFetch.mockImplementation(async () => imageResponse("payload"))
+		const proxy = new ImageProxy(5, 3600)
+
+		await proxy.getImageAsDataUrl("https://example.com/cover.png")
+		expect(mockFetch).toHaveBeenCalledTimes(1)
+
+		proxy.clear()
+
+		await proxy.getImageAsDataUrl("https://example.com/cover.png")
+		expect(mockFetch).toHaveBeenCalledTimes(2)
 	})
 })

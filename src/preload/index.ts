@@ -58,6 +58,7 @@ const api = {
 		close: typedInvoke("window:close"),
 		isMaximized: typedInvoke("window:is-maximized"),
 		isVisible: typedInvoke("window:is-visible"),
+		setDraft: typedInvoke("window:set-draft"),
 		getPlatform: typedInvoke("system:platform"),
 		setStartWithSystem: typedInvoke("app:set-start-with-system"),
 		onMaximizedChange: (callback: (isMaximized: boolean) => void) => {

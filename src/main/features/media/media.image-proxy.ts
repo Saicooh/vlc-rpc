@@ -13,12 +13,21 @@ export class ImageProxy {
 	private cache = new Map<string, { dataUrl: string; timestamp: number; bytes: number }>()
 	private readonly inflight = new Map<string, Promise<string | null>>()
 	private cacheBytes = 0
-	private readonly maxCacheEntries = 50
 	private readonly maxCacheBytes = 32 * 1024 * 1024
-	private readonly cacheTtl = 3600 // seconds
+	private generation = 0
 
-	constructor() {
+	constructor(
+		private readonly maxCacheEntries = 20,
+		private readonly cacheTtl = 3600,
+	) {
 		logger.info("Image proxy service initialized")
+	}
+
+	public clear(): void {
+		this.generation++
+		this.cache.clear()
+		this.cacheBytes = 0
+		this.inflight.clear()
 	}
 
 	public async getImageAsDataUrl(source: string | null | undefined): Promise<string | null> {
@@ -37,12 +46,16 @@ export class ImageProxy {
 
 		const pending = this.inflight.get(source)
 		if (pending) return pending
-		const request = this.loadImage(source)
+		const generation = this.generation
+		const request = this.loadImage(source).then((dataUrl) => {
+			if (dataUrl && this.generation === generation) this.cacheImage(source, dataUrl)
+			return dataUrl
+		})
 		this.inflight.set(source, request)
 		try {
 			return await request
 		} finally {
-			this.inflight.delete(source)
+			if (this.inflight.get(source) === request) this.inflight.delete(source)
 		}
 	}
 
@@ -81,11 +94,7 @@ export class ImageProxy {
 				return null
 			}
 
-			const dataUrl = `data:${contentType};base64,${buffer.toString("base64")}`
-
-			this.cacheImage(source, dataUrl)
-
-			return dataUrl
+			return `data:${contentType};base64,${buffer.toString("base64")}`
 		} catch (error) {
 			controller.abort()
 			logger.error(

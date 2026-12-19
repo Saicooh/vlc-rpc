@@ -175,6 +175,7 @@ export interface IpcInvokeChannelMap {
 	"window:close": { request: []; response: undefined }
 	"window:is-maximized": { request: []; response: boolean }
 	"window:is-visible": { request: []; response: boolean }
+	"window:set-draft": { request: [dirty: boolean]; response: undefined }
 
 	// ── System ──────────────────────────────────────────────────────────────
 	"system:platform": { request: []; response: string }

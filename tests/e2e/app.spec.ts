@@ -158,22 +158,39 @@ test("saves a correction, survives closing to the tray and restores it after res
 	const page = session.page
 	await page.getByRole("button", { name: "Correct this file" }).click()
 	await page.getByLabel("Title", { exact: true }).fill("My corrected movie")
+	await page.getByRole("button", { name: "Minimize", exact: true }).click()
+	await expect
+		.poll(() =>
+			session.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible()),
+		)
+		.toBe(false)
+	await session.app.evaluate(({ app }) => app.emit("activate"))
+	await expect(page.getByLabel("Title", { exact: true })).toHaveValue("My corrected movie")
 	await page.getByRole("button", { name: "Save correction" }).click()
 	await expect
 		.poll(() => session.commands.at(-1)?.args?.activity?.details)
 		.toContain("My corrected movie")
 	await page.getByRole("button", { name: "Close", exact: true }).click()
 	await expect
-		.poll(() =>
-			session.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible()),
-		)
-		.toBe(false)
+		.poll(() => session.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length))
+		.toBe(0)
 	expect(session.app.process().exitCode).toBeNull()
-	await session.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.show())
-	await expect(page.getByRole("button", { name: "Edit correction" })).toBeVisible()
+	const reopened = session.app.waitForEvent("window")
+	await session.app.evaluate(({ app }) => app.emit("activate"))
+	session.page = await reopened
+	await expect(session.page.getByRole("button", { name: "Edit correction" })).toBeVisible()
 	await session.restart()
 	await expect(session.page.getByRole("button", { name: "Edit correction" })).toBeVisible()
 	await expect
 		.poll(() => session.commands.at(-1)?.args?.activity?.details)
 		.toContain("My corrected movie")
+	await session.page.getByRole("link", { name: "Settings" }).click()
+	await session.page.getByLabel("Interface language").selectOption("es")
+	const search = session.page.getByRole("searchbox", { name: "Buscar en tus correcciones" })
+	await search.fill("inexistente")
+	await expect(
+		session.page.getByText("No se encontraron correcciones para esa búsqueda."),
+	).toBeVisible()
+	await search.fill("corrected movie")
+	await expect(session.page.getByText("My corrected movie", { exact: true })).toBeVisible()
 })

@@ -26,6 +26,8 @@ extraResources:
     to: "resources"
     filter:
       - "bin/**"
+      - "icons/16x16.png"
+      - "icons/32x32.png"
 win:
   executableName: VLC Discord RP
   target:

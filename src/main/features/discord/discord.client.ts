@@ -20,9 +20,12 @@ export class Client {
 	private connected = false
 	private readonly clientId = "1345358480671772683"
 	private connectPromise: Promise<boolean> | null = null
+	private closing: Promise<void> | null = null
 	private reconnectTimer: NodeJS.Timeout | null = null
 	private reconnectAttempts = 0
-	private reconnectDelay = 5000 // 5 seconds
+	private readonly reconnectDelay = 5000 // 5 seconds
+	private readonly maxReconnectDelay = 60_000
+	private closeRevision = 0
 	private appName: string | null = null
 
 	constructor(private readonly clock: Clock) {
@@ -102,72 +105,85 @@ export class Client {
 			return this.connectPromise
 		}
 
-		// A scheduled retry owns the next attempt; polling must not skip its delay.
-		if (this.reconnectTimer) {
-			return Promise.resolve(false)
-		}
+		// Only forceReconnect may bypass the backoff for a manual retry.
+		if (this.reconnectTimer) return Promise.resolve(false)
 
-		this.connectPromise = this.openConnection().finally(() => {
+		this.connectPromise = this.openConnection(this.closeRevision).finally(() => {
 			this.connectPromise = null
 		})
 		return this.connectPromise
 	}
 
-	private async openConnection(): Promise<boolean> {
+	private async openConnection(revision: number): Promise<boolean> {
 		this.connected = false
+		this.appName = null
 		let rpc: RpcClient | undefined
 
 		try {
-			if (!(await this.disposeRpc())) {
-				this.startReconnectTimer()
+			if (this.closing) await this.closing
+			if (revision !== this.closeRevision) return false
+			if (this.rpc && !(await this.disposeRpc())) {
+				if (revision === this.closeRevision) this.startReconnectTimer()
 				return false
 			}
+			if (revision !== this.closeRevision) return false
 			rpc = new RpcClient({
 				clientId: this.clientId,
 			})
 			this.rpc = rpc
 
 			rpc.on("ready", () => {
-				if (this.rpc !== rpc) return
+				if (this.rpc !== rpc || revision !== this.closeRevision) return
 				logger.info("Connected to Discord")
 				this.connected = true
 				this.reconnectAttempts = 0
+				this.stopReconnectTimer()
 			})
 
 			rpc.on("disconnected", () => {
-				if (this.rpc !== rpc) return
+				if (this.rpc !== rpc || revision !== this.closeRevision) return
 				logger.info("Disconnected from Discord")
 				this.connected = false
 				this.startReconnectTimer()
 			})
 
 			rpc.on("error", (err) => {
-				if (this.rpc !== rpc) return
+				if (this.rpc !== rpc || revision !== this.closeRevision) return
 				logger.error(`Discord RPC error: ${err}`)
 				this.connected = false
 				this.startReconnectTimer()
 			})
 
 			await rpc.login()
-			if (this.rpc !== rpc) return false
+			if (this.rpc !== rpc || revision !== this.closeRevision) return false
 			this.connected = true
+			this.reconnectAttempts = 0
+			this.stopReconnectTimer()
 			logger.info("Connected to Discord RPC")
 			return true
 		} catch (error) {
 			// close() already disposed this client; retrying would reopen what it shut.
-			if (rpc && this.rpc !== rpc) return false
+			if (revision !== this.closeRevision || (rpc && this.rpc !== rpc)) return false
 			logger.error(`Failed to connect to Discord: ${error}`)
 			this.connected = false
-			this.startReconnectTimer()
+			await this.disposeRpc()
+			if (revision === this.closeRevision) this.startReconnectTimer()
 			return false
 		}
 	}
 
 	/** Keep a failed transport reachable if closing it fails, so a later retry can try again. */
-	private async disposeRpc(): Promise<boolean> {
+	private async disposeRpc(clearActivity = false): Promise<boolean> {
 		const rpc = this.rpc
 		if (!rpc) return true
 		this.rpc = null
+		if (clearActivity && rpc.user) {
+			try {
+				await rpc.user.clearActivity()
+			} catch (error) {
+				logger.error(`Error clearing Discord activity on close: ${error}`)
+			}
+		}
 		try {
 			await rpc.destroy()
 			return true
@@ -182,7 +198,11 @@ export class Client {
 	private startReconnectTimer(): void {
 		if (this.reconnectTimer) return
 
-		logger.info(`Scheduling Discord reconnection attempt in ${this.reconnectDelay / 1000} seconds`)
+		const delay = Math.min(
+			this.maxReconnectDelay,
+			this.reconnectDelay * 2 ** this.reconnectAttempts,
+		)
+		logger.info(`Scheduling Discord reconnection attempt in ${delay / 1000} seconds`)
 
 		this.reconnectTimer = setTimeout(async () => {
 			this.reconnectTimer = null
@@ -197,7 +217,7 @@ export class Client {
 				logger.error(`Reconnection attempt failed: ${error}`)
 				this.startReconnectTimer()
 			}
-		}, this.reconnectDelay)
+		}, delay)
 	}
 
 	/** Only a closed transport ends the connection; Discord refusing one request does not. */
@@ -232,7 +252,7 @@ export class Client {
 			return false
 		}
 
-		// Polling must not queue stale activities behind a login in flight.
+		// Polling must neither queue stale activities nor bypass a scheduled retry.
 		if (!this.isConnected() && (this.connectPromise !== null || !(await this.connect()))) {
 			return false
 		}
@@ -346,19 +366,21 @@ export class Client {
 		}
 	}
 
-	public async close(): Promise<void> {
+	public close(): Promise<void> {
+		this.closeRevision++
 		this.stopReconnectTimer()
+		this.reconnectAttempts = 0
+		this.appName = null
+		if (this.closing) return this.closing
+		const wasConnected = this.connected
+		this.connected = false
+		if (!this.rpc) return Promise.resolve()
 
-		if (this.rpc) {
-			try {
-				if (this.connected && this.rpc.user) {
-					await this.rpc.user.clearActivity()
-				}
-			} catch (error) {
-				logger.error(`Error clearing Discord activity on close: ${error}`)
-			}
-			this.connected = false
-			if (await this.disposeRpc()) logger.info("Closed Discord connection")
-		}
+		// A new login must wait for the previous activity and transport to close.
+		this.closing = this.disposeRpc(wasConnected).then((disposed) => {
+			this.closing = null
+			if (disposed) logger.info("Closed Discord connection")
+		})
+		return this.closing
 	}
 }

@@ -99,7 +99,10 @@ describe("EpisodeThumbnailResolver", () => {
 		)
 		let enabled = true
 		const capture = vi.fn(async () => Buffer.from("frame"))
-		const uploadImage = vi.fn(async () => "https://example.test/frame.jpg")
+		const uploadImage = vi.fn(async () => ({
+			url: "https://example.test/frame.jpg",
+			expiryHours: 24,
+		}))
 		const resolver = new EpisodeThumbnailResolver(
 			{ uploadImage },
 			capture,
@@ -124,7 +127,10 @@ describe("EpisodeThumbnailResolver", () => {
 		expect(key).not.toBeNull()
 		let position: number | undefined = 0.4
 		const capture = vi.fn(async () => Buffer.from("chosen frame"))
-		const uploadImage = vi.fn(async () => "https://example.test/chosen.jpg")
+		const uploadImage = vi.fn(async () => ({
+			url: "https://example.test/chosen.jpg",
+			expiryHours: 24,
+		}))
 		const resolver = new EpisodeThumbnailResolver({ uploadImage }, capture, () => position)
 
 		expect(await resolver.resolve(status(), catalog)).toBe("https://example.test/chosen.jpg")
@@ -141,7 +147,10 @@ describe("EpisodeThumbnailResolver", () => {
 		)
 		vi.stubGlobal("fetch", fetchMock)
 		const capture = vi.fn(async () => Buffer.from("frame"))
-		const uploadImage = vi.fn(async () => "https://example.test/upload.jpg")
+		const uploadImage = vi.fn(async () => ({
+			url: "https://example.test/upload.jpg",
+			expiryHours: 24,
+		}))
 		const resolver = new EpisodeThumbnailResolver({ uploadImage }, capture)
 
 		expect(await resolver.resolve(status(), catalog)).toBe("https://static.tvmaze.com/episode.jpg")
@@ -163,7 +172,10 @@ describe("EpisodeThumbnailResolver", () => {
 		vi.stubGlobal("fetch", fetchMock)
 		const frame = Buffer.from("frame")
 		const capture = vi.fn(async () => frame)
-		const uploadImage = vi.fn(async () => "https://example.test/episode.jpg")
+		const uploadImage = vi.fn(async () => ({
+			url: "https://example.test/episode.jpg",
+			expiryHours: 24,
+		}))
 		const resolver = new EpisodeThumbnailResolver({ uploadImage }, capture)
 
 		expect(await resolver.resolve(status(), catalog)).toBe("https://example.test/episode.jpg")
@@ -179,7 +191,10 @@ describe("EpisodeThumbnailResolver", () => {
 		)
 		vi.stubGlobal("fetch", fetchMock)
 		const capture = vi.fn(async () => Buffer.from("frame"))
-		const uploadImage = vi.fn(async () => "https://example.test/episode.jpg")
+		const uploadImage = vi.fn(async () => ({
+			url: "https://example.test/episode.jpg",
+			expiryHours: 24,
+		}))
 
 		expect(
 			await new EpisodeThumbnailResolver({ uploadImage }, capture).resolve(status(), catalog),

@@ -6,22 +6,31 @@ import { logger } from "@main/core/logger"
 import type { Client as DiscordClient } from "@main/features/discord"
 import { BrowserWindow, app, session, shell } from "electron"
 import { isSafeExternalUrl } from "./app.external-url"
-import { LOGIN_LAUNCH_ARG, shouldStartHidden } from "./app.startup"
+import { Startup, shouldStartHidden } from "./app.startup"
 import type { Tray } from "./app.tray"
 
 export class Window {
 	private mainWindow: BrowserWindow | null = null
+	private pendingWindow: Promise<BrowserWindow | null> | null = null
+	private showRequested = false
+	private cspConfigured = false
+	private hasDraft = false
 
 	constructor(
 		private readonly discord: DiscordClient,
 		private readonly tray: Tray,
+		private readonly onWindowClosed?: () => void,
 	) {
 		this.registerIpcHandlers()
 	}
 
 	private registerIpcHandlers(): void {
 		registerHandler("window:minimize", () => {
-			this.mainWindow?.minimize()
+			if (this.canMinimizeToTray()) {
+				this.mainWindow?.close()
+			} else {
+				this.mainWindow?.minimize()
+			}
 			return undefined
 		})
 
@@ -42,8 +51,11 @@ export class Window {
 		registerHandler("window:is-maximized", () => {
 			return this.mainWindow?.isMaximized() || false
 		})
-		registerHandler("window:is-visible", () => {
-			return this.mainWindow?.isVisible() || false
+
+		registerHandler("window:is-visible", () => this.mainWindow?.isVisible() ?? false)
+		registerHandler("window:set-draft", (dirty) => {
+			this.hasDraft = dirty
+			return undefined
 		})
 
 		registerHandler("system:platform", () => {
@@ -51,17 +63,24 @@ export class Window {
 		})
 	}
 
-	public async createWindow(): Promise<BrowserWindow> {
-		if (this.mainWindow) {
-			return this.mainWindow
-		}
+	private shouldStartMinimized(): boolean {
+		return shouldStartHidden(
+			configService.get(),
+			this.tray.isAvailable(),
+			Startup.wasLaunchedAtLogin(),
+			process.argv,
+		)
+	}
 
-		try {
-			await this.tray.whenReady()
-			logger.info(this.tray.isAvailable() ? "Tray is ready" : "Tray unavailable; opening window")
-		} catch (error) {
-			logger.error(`Error waiting for tray: ${error}`)
+	private canMinimizeToTray(): boolean {
+		return !app.isQuitting && configService.get("minimizeToTray") && this.tray.isAvailable()
+	}
+
+	private configureCsp(): void {
+		if (this.cspConfigured) {
+			return
 		}
+		this.cspConfigured = true
 
 		const scriptSrc = is.dev ? "'self' 'unsafe-inline' 'unsafe-eval'" : "'self'"
 		session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -74,10 +93,48 @@ export class Window {
 				},
 			})
 		})
+	}
+
+	public async createWindow(options?: { forceShow?: boolean }): Promise<BrowserWindow | null> {
+		if (options?.forceShow) {
+			this.showRequested = true
+		}
+
+		if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+			return this.mainWindow
+		}
+
+		if (this.pendingWindow) {
+			return this.pendingWindow
+		}
+
+		const pending = this.openWindow()
+		this.pendingWindow = pending
+		try {
+			return await pending
+		} finally {
+			if (this.pendingWindow === pending) {
+				this.pendingWindow = null
+			}
+		}
+	}
+
+	private async openWindow(): Promise<BrowserWindow | null> {
+		await this.tray.whenReady()
+
+		const forceShow = this.showRequested
+		this.showRequested = false
+
+		if (!forceShow && this.shouldStartMinimized()) {
+			logger.info("Starting minimized to system tray")
+			return null
+		}
+
+		this.configureCsp()
 
 		const backgroundColor = "#000000" // the chrome plane, so the launch flash matches the rail
 
-		this.mainWindow = new BrowserWindow({
+		const mainWindow = new BrowserWindow({
 			width: 900,
 			height: 680,
 			minWidth: 750,
@@ -98,37 +155,22 @@ export class Window {
 				nodeIntegration: false,
 			},
 		})
+		this.mainWindow = mainWindow
 
-		this.mainWindow.on("maximize", () => {
+		mainWindow.on("maximize", () => {
 			this.mainWindow?.webContents.send("window:maximized-change", true)
 		})
 
-		this.mainWindow.on("unmaximize", () => {
+		mainWindow.on("unmaximize", () => {
 			this.mainWindow?.webContents.send("window:maximized-change", false)
 		})
 
-		this.mainWindow.on("ready-to-show", async () => {
-			const config = configService.get()
-			const launchedAtStartup = this.wasLaunchedAtStartup()
-
-			const shouldStartMinimized = shouldStartHidden(
-				config,
-				this.tray.isAvailable(),
-				launchedAtStartup,
-				process.argv,
-			)
-
-			if (shouldStartMinimized) {
-				logger.info("Starting with the window hidden in the tray")
-			} else {
-				logger.info(
-					`Showing main window (isFirstRun: ${config.isFirstRun}, minimizeToTray: ${config.minimizeToTray}, startWithSystem: ${config.startWithSystem}, launchedAtStartup: ${launchedAtStartup})`,
-				)
-				this.mainWindow?.show()
-			}
+		mainWindow.on("ready-to-show", () => {
+			logger.info("Showing main window")
+			this.mainWindow?.show()
 		})
 
-		this.mainWindow.webContents.setWindowOpenHandler((details) => {
+		mainWindow.webContents.setWindowOpenHandler((details) => {
 			if (isSafeExternalUrl(details.url)) {
 				void shell.openExternal(details.url).catch((error) => {
 					logger.error(`Could not open external link: ${error}`)
@@ -137,27 +179,31 @@ export class Window {
 			return { action: "deny" }
 		})
 
-		// @ts-ignore - 'minimize' event exists but TypeScript definitions might be incomplete
-		this.mainWindow.on("minimize", (event: Electron.Event) => {
-			const minimizeToTray = configService.get("minimizeToTray")
-			if (minimizeToTray && this.tray.isAvailable()) {
+		// Only a window with unsaved edits needs to stay alive in the tray.
+		mainWindow.on("close", (event) => {
+			if (this.hasDraft && this.canMinimizeToTray()) {
 				event.preventDefault()
-				this.mainWindow?.hide()
+				mainWindow.hide()
 			}
 		})
 
-		this.mainWindow.on("close", (event) => {
-			if (!app.isQuitting) {
-				const minimizeToTray = configService.get("minimizeToTray")
-				if (minimizeToTray && this.tray.isAvailable()) {
-					event.preventDefault()
-					this.mainWindow?.hide()
-					return
-				}
+		// @ts-ignore - 'minimize' event exists but TypeScript definitions might be incomplete
+		mainWindow.on("minimize", (event: Electron.Event) => {
+			if (this.canMinimizeToTray()) {
+				event.preventDefault()
+				mainWindow.close()
 			}
 		})
 
-		this.mainWindow.on("focus", () => {
+		mainWindow.on("closed", () => {
+			if (this.mainWindow === mainWindow) {
+				this.mainWindow = null
+				this.hasDraft = false
+				this.onWindowClosed?.()
+			}
+		})
+
+		mainWindow.on("focus", () => {
 			if (!this.discord.isConnected()) {
 				logger.info("Window focused, trying to reconnect to Discord")
 				this.discord.connect().catch((error) => {
@@ -166,8 +212,12 @@ export class Window {
 			}
 		})
 
-		this.mainWindow.on("show", () => {
-			this.mainWindow?.webContents.send("window:visibility-change", true)
+		mainWindow.on("hide", () => {
+			mainWindow.webContents.send("window:visibility-change", false)
+		})
+
+		mainWindow.on("show", () => {
+			mainWindow.webContents.send("window:visibility-change", true)
 			if (!this.discord.isConnected()) {
 				logger.info("Window shown, trying to reconnect to Discord")
 				this.discord.connect().catch((error) => {
@@ -175,27 +225,20 @@ export class Window {
 				})
 			}
 		})
-		this.mainWindow.on("hide", () => {
-			this.mainWindow?.webContents.send("window:visibility-change", false)
-		})
 
 		if (is.dev && process.env.ELECTRON_RENDERER_URL) {
-			this.mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+			mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
 		} else {
-			this.mainWindow.loadFile(join(__dirname, "../renderer/index.html"))
+			mainWindow.loadFile(join(__dirname, "../renderer/index.html"))
 		}
 
 		logger.info("Main window created")
-		return this.mainWindow
-	}
-
-	private wasLaunchedAtStartup(): boolean {
-		return app.wasLaunchedAtStartup || process.argv.includes(LOGIN_LAUNCH_ARG)
+		return mainWindow
 	}
 
 	public showWindow(): void {
-		if (!this.mainWindow) {
-			this.createWindow()
+		if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+			void this.createWindow({ forceShow: true })
 		} else {
 			this.mainWindow.show()
 			if (this.mainWindow.isMinimized()) {

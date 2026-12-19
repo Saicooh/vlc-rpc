@@ -1,5 +1,6 @@
 import { Button } from "@renderer/components/ui/button"
 import { Input } from "@renderer/components/ui/input"
+import { useTrayDraft } from "@renderer/hooks/use-tray-draft"
 import { useT } from "@renderer/i18n"
 import { logger } from "@renderer/lib/utils"
 import type { OverrideDraft, OverrideSaveResult } from "@shared/ipc/channels"
@@ -72,6 +73,12 @@ export function OverrideForm({
 	const [kind, setKind] = React.useState<MediaKindChoice>("deduced")
 	const [busy, setBusy] = React.useState<"none" | "saving" | "removing">("none")
 	const [error, setError] = React.useState<SaveError | null>(null)
+	useTrayDraft(
+		title !== deducedTitle ||
+			artist !== deducedArtist ||
+			cover !== (coverSourceUrl ?? "") ||
+			kind !== "deduced",
+	)
 
 	React.useEffect(() => {
 		firstFieldRef.current?.focus()

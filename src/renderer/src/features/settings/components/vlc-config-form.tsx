@@ -3,6 +3,7 @@ import { Input } from "@renderer/components/ui/input"
 import { Panel, Row } from "@renderer/components/ui/panel"
 import { Switch } from "@renderer/components/ui/switch"
 import { saveVlcConfig } from "@renderer/features/vlc"
+import { useTrayDraft } from "@renderer/hooks/use-tray-draft"
 import { useT } from "@renderer/i18n"
 import { logger } from "@renderer/lib/utils"
 import type { VlcConfig } from "@shared/config/app-config"
@@ -20,10 +21,13 @@ export function VlcConfigForm({ initialConfig }: VlcConfigFormProps): JSX.Elemen
 	const t = useT()
 	const [save, setSave] = useState<SaveState>({ kind: "idle" })
 	const [showPassword, setShowPassword] = useState(false)
+	const [dirty, setDirty] = useState(false)
+	useTrayDraft(dirty || save.kind === "saving")
 
 	async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
 		event.preventDefault()
 		setSave({ kind: "saving" })
+		setDirty(false)
 
 		try {
 			const formData = new FormData(event.currentTarget)
@@ -35,15 +39,17 @@ export function VlcConfigForm({ initialConfig }: VlcConfigFormProps): JSX.Elemen
 			}
 
 			const saved = await saveVlcConfig(vlcConfig)
+			if (saved.kind !== "saved") setDirty(true)
 			setSave({ kind: saved.kind })
 		} catch (error) {
+			setDirty(true)
 			logger.error(`Failed to update the VLC configuration: ${error}`)
 			setSave({ kind: "failed" })
 		}
 	}
 
 	return (
-		<form onSubmit={handleSubmit}>
+		<form onSubmit={handleSubmit} onChange={() => setDirty(true)}>
 			<Panel label="VLC">
 				<Row
 					htmlFor="httpPort"

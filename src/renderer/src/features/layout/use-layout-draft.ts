@@ -1,3 +1,4 @@
+import { useTrayDraft } from "@renderer/hooks/use-tray-draft"
 import { logger } from "@renderer/lib/utils"
 import type { LayoutLine, LayoutPiece } from "@shared/presence/layout"
 import { useEffect, useRef, useState } from "react"
@@ -88,6 +89,8 @@ export function useLayoutDraft(
 	}, [storedKey, stored])
 
 	const cleaned = clean(lines)
+	const isDirty = key(cleaned) !== storedKey
+	useTrayDraft(isDirty)
 
 	function edit(change: (lines: readonly DraftLine[]) => readonly DraftLine[]): void {
 		setSaveFailed(false)
@@ -167,7 +170,7 @@ export function useLayoutDraft(
 	return {
 		lines,
 		cleaned,
-		isDirty: key(cleaned) !== storedKey,
+		isDirty,
 		isSaving,
 		saveFailed,
 		landed,
