@@ -61,7 +61,13 @@ function reasonForRequestFailure(error: unknown): VlcConnectionReason {
 export class Client {
 	private lastRawStatus = ""
 	private lastStatus: VlcStatus | null = null
-	private baseUrl = ""
+	/** What VLC said about the item itself, without the fields that only move with playback. */
+	private lastItem = ""
+	private itemStatus: VlcStatus | null = null
+	private coverExpiresAt = Number.POSITIVE_INFINITY
+	private playlistUrl = ""
+	private pendingStatus: Promise<VlcStatus | null> | null = null
+	private statusUrl = ""
 	private authHeader: Record<string, string> = {}
 	private lastVideoUriKey: string | null = null
 	private lastVideoUri: string | null = null
@@ -73,27 +79,21 @@ export class Client {
 	}
 
 	public updateConnectionInfo(): void {
-		const vlcConfig = configService.get("vlc")
-		this.baseUrl = `http://localhost:${vlcConfig.httpPort}/requests/`
-		this.authHeader = this.createAuthHeader(vlcConfig.httpPassword)
-		logger.info(`VLC status service configured for ${this.baseUrl}`)
-		logger.info(`Auth headers created: ${Object.keys(this.authHeader).length > 0 ? "Yes" : "No"}`)
-	}
-
-	private createAuthHeader(password: string): Record<string, string> {
-		// VLC authenticates with an empty username and the password alone.
-		const username = ""
-		const authString = `${username}:${password || ""}`
-		const base64Auth = Buffer.from(authString).toString("base64")
-
-		// The password itself, and even its length, stays out of the log: only
-		// whether one is set is worth knowing here.
-		logger.info(`Creating auth header (password set: ${password ? "yes" : "no"})`)
-
-		return {
-			Authorization: `Basic ${base64Auth}`,
+		const { httpPort, httpPassword } = configService.get("vlc")
+		const base = `http://localhost:${httpPort}/requests/`
+		this.statusUrl = new URL("status.json", base).toString()
+		this.playlistUrl = new URL("playlist.json", base).toString()
+		// Basic auth with an empty username, as required by VLC.
+		this.authHeader = {
+			Authorization: `Basic ${Buffer.from(`:${httpPassword || ""}`).toString("base64")}`,
 			Accept: "application/json",
 		}
+		this.pendingStatus = null
+		this.lastStatus = null
+		this.itemStatus = null
+		this.lastVideoUriKey = null
+		this.lastVideoUriAttemptKey = null
+		logger.info(`VLC status service configured for ${base}`)
 	}
 
 	/**
@@ -110,57 +110,76 @@ export class Client {
 		return Math.max(500, Math.min(10000, raw || 2000))
 	}
 
-	/** `forceUpdate` reparses even when VLC returns the same response. */
-	public async readStatus(forceUpdate = false): Promise<VlcStatus | null> {
-		const vlcConfig = configService.get("vlc")
-
-		if (!vlcConfig.httpEnabled) {
-			logger.warn("VLC HTTP interface is not enabled")
-			return null
-		}
-
+	private async request(url: string): Promise<{ status: number; content: string }> {
+		const controller = new AbortController()
+		const timeout = setTimeout(() => controller.abort(), this.statusTimeoutMs())
 		try {
-			const statusUrl = new URL("status.json", this.baseUrl).toString()
+			const response = await fetch(url, { headers: this.authHeader, signal: controller.signal })
+			return {
+				status: response.status,
+				content: response.status === 200 ? await response.text() : "",
+			}
+		} finally {
+			clearTimeout(timeout)
+		}
+	}
 
-			const controller = new AbortController()
-			const timeoutId = setTimeout(() => controller.abort(), this.statusTimeoutMs())
+	/** Share concurrent polls, but always start a fresh read for a user action. */
+	public async readStatus(forceUpdate = false): Promise<VlcStatus | null> {
+		if (!configService.get("vlc").httpEnabled) return null
+		if (!forceUpdate && this.pendingStatus) return this.pendingStatus
+		const read = this.fetchStatus(forceUpdate)
+		this.pendingStatus = read
+		try {
+			return await read
+		} finally {
+			if (this.pendingStatus === read) this.pendingStatus = null
+		}
+	}
 
-			const response = await fetch(statusUrl, {
-				headers: this.authHeader,
-				signal: controller.signal,
-			})
-
-			clearTimeout(timeoutId)
-
-			if (response.status !== 200) {
-				if (response.status === 404) {
-					logger.info("VLC is not running or HTTP interface is misconfigured")
-				} else if (response.status === 401) {
-					logger.error(
-						`Authentication failed. Check your HTTP password. Auth header: ${this.authHeader.Authorization ? "Present" : "Missing"}`,
-					)
-					return await this.retryWithAlternativeAuth(statusUrl)
-				} else {
-					logger.error(`Failed to get VLC status: HTTP ${response.status}`)
-				}
+	private async fetchStatus(forceUpdate: boolean): Promise<VlcStatus | null> {
+		try {
+			const { status: httpStatus, content } = await this.request(this.statusUrl)
+			if (httpStatus !== 200) {
+				logger.warn(`Failed to get VLC status: HTTP ${httpStatus}`)
 				return null
 			}
 
-			const content = await response.text()
-
 			const uriUnresolved =
 				this.lastStatus &&
-				this.needsVideoUri(this.lastStatus) &&
 				this.lastStatus.media.sourceUri === undefined &&
+				this.needsVideoUri(this.lastStatus) &&
 				Date.now() >= this.nextVideoUriRetryAt
-			if (content === this.lastRawStatus && !forceUpdate && this.lastStatus && !uriUnresolved) {
+			const reusable = !forceUpdate && !uriUnresolved && Date.now() < this.coverExpiresAt
+			if (reusable && this.lastStatus && content === this.lastRawStatus) {
 				return this.lastStatus
 			}
 
 			const vlcStatus: VlcRawStatus = JSON.parse(content)
+			// Only fields used to build the item matter. Ignore volume, stats and playback progress.
+			const item = JSON.stringify([
+				vlcStatus.currentplid,
+				vlcStatus.state,
+				vlcStatus.rate,
+				vlcStatus.length,
+				vlcStatus.information,
+			])
+			if (reusable && this.itemStatus && item === this.lastItem) {
+				const status: VlcStatus = {
+					...this.itemStatus,
+					timestamp: Math.floor(Date.now() / 1000),
+					playback: { ...this.itemStatus.playback, ...this.readPosition(vlcStatus) },
+					media: { ...this.itemStatus.media },
+				}
+				this.lastStatus = status
+				this.lastRawStatus = content
+				return status
+			}
 
 			const status = this.convertVlcStatus(vlcStatus)
 			await this.attachVideoUri(status, vlcStatus.information)
+			this.itemStatus = { ...status, media: { ...status.media } }
+			this.lastItem = item
 			this.lastStatus = status
 			this.lastRawStatus = content
 			return status
@@ -180,70 +199,18 @@ export class Client {
 		}
 	}
 
-	/** VLC can be picky about auth formats, so a 401 is retried with the credentials in the URL. */
-	private async retryWithAlternativeAuth(statusUrl: string): Promise<VlcStatus | null> {
-		try {
-			logger.info("Trying alternative authentication method...")
-			const vlcConfig = configService.get("vlc")
-
-			const urlWithAuth = new URL(statusUrl)
-			urlWithAuth.username = ""
-			urlWithAuth.password = vlcConfig.httpPassword || ""
-
-			logger.info(
-				`Retrying with URL-based auth: ${urlWithAuth.toString().replace(/\/\/.+?@/, "//<redacted>@")}`,
-			)
-
-			const controller = new AbortController()
-			const timeoutId = setTimeout(() => controller.abort(), this.statusTimeoutMs())
-
-			const response = await fetch(urlWithAuth.toString(), {
-				signal: controller.signal,
-				headers: { Accept: "application/json" },
-			})
-
-			clearTimeout(timeoutId)
-
-			if (response.status === 200) {
-				logger.info("Alternative authentication method successful")
-				const content = await response.text()
-				const vlcStatus: VlcRawStatus = JSON.parse(content)
-
-				const status = this.convertVlcStatus(vlcStatus)
-				await this.attachVideoUri(status, vlcStatus.information)
-				this.lastStatus = status
-				this.lastRawStatus = content
-
-				this.updateAuthStrategy(vlcConfig.httpPassword)
-
-				return status
-			}
-			logger.error(`Alternative auth failed with status: ${response.status}`)
-			return null
-		} catch (error) {
-			logger.error(`Error with alternative auth: ${error}`)
-			return null
+	private readPosition(vlcStatus: VlcRawStatus): { time: number; position: number } {
+		return {
+			time: Number.parseInt(String(vlcStatus.time || 0), 10),
+			position: vlcStatus.position || 0,
 		}
-	}
-
-	private updateAuthStrategy(password: string): void {
-		const username = ""
-		const authString = `${username}:${password || ""}`
-		const base64Auth = Buffer.from(authString).toString("base64")
-
-		this.authHeader = {
-			Authorization: `Basic ${base64Auth}`,
-			Accept: "application/json",
-		}
-
-		logger.info("Updated authentication strategy")
 	}
 
 	private convertVlcStatus(vlcStatus: VlcRawStatus): VlcStatus {
+		this.coverExpiresAt = Number.POSITIVE_INFINITY
 		const state = vlcStatus.state || "stopped"
-		const time = Number.parseInt(String(vlcStatus.time || 0), 10)
+		const { time, position } = this.readPosition(vlcStatus)
 		const length = Number.parseInt(String(vlcStatus.length || 0), 10)
-		const position = vlcStatus.position || 0
 		const rate = vlcStatus.rate || 1
 		const plid =
 			vlcStatus.currentplid !== undefined && vlcStatus.currentplid >= 0
@@ -273,70 +240,43 @@ export class Client {
 
 		status.mediaType = isVideo ? "video" : "audio"
 		status.videoInfo = videoInfo
-		logger.info(`Media type detected: ${status.mediaType}`)
 
 		const meta = (category.meta as VlcMetadata) || {}
-
-		if (meta) {
-			status.media.filename = meta.filename || ""
-			if (isVideo && meta.showName?.trim()) {
-				status.media.showName = meta.showName.trim()
-				status.media.episodeTitle = taggedEpisodeTitle(meta.title, meta.showName)
-				if (meta.seasonNumber && /^\d+$/.test(meta.seasonNumber.trim())) {
-					status.media.season = Number(meta.seasonNumber)
-				}
-				if (meta.episodeNumber && /^\d+$/.test(meta.episodeNumber.trim())) {
-					status.media.episode = Number(meta.episodeNumber)
-				}
+		status.media.filename = meta.filename || ""
+		if (isVideo && meta.showName?.trim()) {
+			status.media.showName = meta.showName.trim()
+			status.media.episodeTitle = taggedEpisodeTitle(meta.title, meta.showName)
+			if (meta.seasonNumber && /^\d+$/.test(meta.seasonNumber.trim())) {
+				status.media.season = Number(meta.seasonNumber)
 			}
-
-			// The filename is the last resort, and it arrives with its extension.
-			// Leaving it on puts ".mp3" on the user's profile, which is the exact
-			// thing reading the tags is meant to avoid.
-			status.media.title =
-				meta.title ||
-				meta.showName ||
-				meta.movie_name ||
-				meta.anime_name ||
-				(meta.filename ? stripExtension(meta.filename) : "") ||
-				"Unknown"
-
-			status.media.artist = meta.artist || ""
-			status.media.album = meta.album || ""
-			status.media.nowPlaying = meta.now_playing?.trim() || ""
-
-			// An image this app uploaded outranks the local one, until it expires.
-			if (meta["X-COVER-URL"]) {
-				const expiryDate = meta["X-EXPIRY-DATE"]
-				let isExpired = false
-
-				if (expiryDate) {
-					try {
-						const expiry = new Date(expiryDate)
-						isExpired = expiry.getTime() < Date.now()
-					} catch {
-						// Invalid date format, assume not expired
-					}
-				}
-
-				if (!isExpired) {
-					status.media.artworkUrl = meta["X-COVER-URL"]
-					logger.info(`Using uploaded cover image: ${meta["X-COVER-URL"]}`)
-				} else {
-					logger.info("Uploaded cover image has expired, will use local artwork")
-					status.media.artworkUrl = meta.artwork_url
-				}
-			} else {
-				status.media.artworkUrl = meta.artwork_url
+			if (meta.episodeNumber && /^\d+$/.test(meta.episodeNumber.trim())) {
+				status.media.episode = Number(meta.episodeNumber)
 			}
 		}
 
-		logger.info(`Final media type: ${status.mediaType} for "${status.media.title}"`)
+		// The filename is the last resort, and it arrives with its extension.
+		// Leaving it on puts ".mp3" on the user's profile, which is the exact
+		// thing reading the tags is meant to avoid.
+		status.media.title =
+			meta.title ||
+			meta.showName ||
+			meta.movie_name ||
+			meta.anime_name ||
+			(meta.filename ? stripExtension(meta.filename) : "") ||
+			"Unknown"
 
+		status.media.artist = meta.artist || ""
+		status.media.album = meta.album || ""
+		status.media.nowPlaying = meta.now_playing?.trim() || ""
+
+		// Expired covers fall back to local artwork, even while playback is paused.
+		status.media.artworkUrl = meta.artwork_url
 		if (meta["X-COVER-URL"]) {
-			logger.info(
-				`Custom metadata found - App: ${meta["X-PROCESSED-BY"]}, Version: ${meta["X-APP-VERSION"]}`,
-			)
+			const expiry = Date.parse(meta["X-EXPIRY-DATE"] ?? "")
+			if (Number.isNaN(expiry) || expiry > Date.now()) {
+				status.media.artworkUrl = meta["X-COVER-URL"]
+				if (Number.isFinite(expiry)) this.coverExpiresAt = expiry
+			}
 		}
 
 		return status
@@ -399,24 +339,12 @@ export class Client {
 		}
 
 		try {
-			const playlistUrl = new URL("playlist.json", this.baseUrl).toString()
-
-			const controller = new AbortController()
-			const timeoutId = setTimeout(() => controller.abort(), this.statusTimeoutMs())
-
-			const response = await fetch(playlistUrl, {
-				headers: this.authHeader,
-				signal: controller.signal,
-			})
-
-			clearTimeout(timeoutId)
-
-			if (response.status !== 200) {
-				logger.error(`Failed to get VLC playlist: HTTP ${response.status}`)
+			const { status, content } = await this.request(this.playlistUrl)
+			if (status !== 200) {
+				logger.error(`Failed to get VLC playlist: HTTP ${status}`)
 				return null
 			}
 
-			const content = await response.text()
 			const playlist: VlcPlaylistResponse = JSON.parse(content)
 
 			const currentItem = this.findCurrentPlayingItem(playlist)
@@ -459,19 +387,8 @@ export class Client {
 		}
 
 		try {
-			const statusUrl = new URL("status.json", this.baseUrl).toString()
-
-			const controller = new AbortController()
-			const timeoutId = setTimeout(() => controller.abort(), this.statusTimeoutMs())
-
-			const response = await fetch(statusUrl, {
-				headers: this.authHeader,
-				signal: controller.signal,
-			})
-
-			clearTimeout(timeoutId)
-
-			switch (response.status) {
+			const { status } = await this.request(this.statusUrl)
+			switch (status) {
 				case 200:
 					return { isRunning: true, reason: "running" }
 				case 401:

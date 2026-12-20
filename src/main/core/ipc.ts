@@ -1,5 +1,5 @@
+import { type Handler, handlers } from "@engine/host"
 import type { IpcChannel, IpcRequest, IpcResponse } from "@shared/ipc"
-import { ipcMain } from "electron"
 
 /**
  * The channel, its request args and its response all come from the
@@ -10,7 +10,6 @@ export function registerHandler<C extends IpcChannel>(
 	channel: C,
 	handler: (...args: IpcRequest<C>) => Promise<IpcResponse<C>> | IpcResponse<C>,
 ): void {
-	ipcMain.handle(channel, (_event, ...args: IpcRequest<C>) => {
-		return handler(...args)
-	})
+	if (handlers.has(channel)) throw new Error(`Duplicate handler for ${channel}`)
+	handlers.set(channel, handler as Handler)
 }

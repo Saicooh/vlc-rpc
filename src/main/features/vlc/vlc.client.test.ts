@@ -62,6 +62,55 @@ afterEach(() => {
 // language VLC, which is the point: see the mediaType test below.
 
 describe("readStatus", () => {
+	it("shares a pending poll but never reuses it for a forced request", async () => {
+		const client = new Client()
+		respondWith(fixture("audio-no-art.status"))
+		const [first, second, forced] = await Promise.all([
+			client.readStatus(),
+			client.readStatus(),
+			client.readStatus(true),
+		])
+		expect(fetch).toHaveBeenCalledTimes(2)
+		expect(second).toBe(first)
+		expect(forced).not.toBe(first)
+		await client.readStatus()
+		expect(fetch).toHaveBeenCalledTimes(3)
+	})
+
+	it("sends credentials only in the header and does not repeat a refused login", async () => {
+		respondWith("", 401)
+		expect(await new Client().readStatus()).toBeNull()
+		expect(fetch).toHaveBeenCalledExactlyOnceWith(
+			"http://localhost:9080/requests/status.json",
+			expect.objectContaining({
+				headers: expect.objectContaining({ Authorization: "Basic OnNlY3JldA==" }),
+			}),
+		)
+	})
+
+	it("releases every request timer on a connection failure", async () => {
+		vi.useFakeTimers()
+		throwOnFetch(Object.assign(new Error("offline"), { code: "ECONNREFUSED" }))
+		const client = new Client()
+		await Promise.all([client.readStatus(), client.checkVlcStatus(), client.getCurrentFileUri()])
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
+	it("expires uploaded artwork when a paused status stays byte-for-byte identical", async () => {
+		vi.useFakeTimers()
+		const client = new Client()
+		const raw = JSON.parse(fixture("paused.status"))
+		Object.assign(raw.information.category.meta, {
+			"X-COVER-URL": "https://example.org/cover.jpg",
+			"X-EXPIRY-DATE": new Date(Date.now() + 1000).toISOString(),
+			artwork_url: "file:///C:/local.jpg",
+		})
+		respondWith(JSON.stringify(raw))
+		expect((await client.readStatus())?.media.artworkUrl).toBe("https://example.org/cover.jpg")
+		vi.advanceTimersByTime(1000)
+		expect((await client.readStatus())?.media.artworkUrl).toBe("file:///C:/local.jpg")
+	})
+
 	it("retries a transient playlist failure even when the status body has not changed", async () => {
 		vi.useFakeTimers()
 		vi.setSystemTime(new Date("2026-09-22T00:00:00Z"))
@@ -229,6 +278,59 @@ describe("readStatus", () => {
 		const second = await vlcStatusService.readStatus(false)
 
 		expect(second).toBe(first)
+	})
+
+	it("follows playback without reading the same item again", async () => {
+		const client = new Client()
+		const raw = JSON.parse(fixture("video-movie.status"))
+		let playlistReads = 0
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) => {
+				if (!url.endsWith("playlist.json")) {
+					return { status: 200, text: async () => JSON.stringify(raw) }
+				}
+				playlistReads++
+				return { status: 200, text: async () => fixture("video-movie.playlist") }
+			}),
+		)
+		const first = await client.readStatus()
+		Object.assign(raw, { time: 90, position: 0.5, stats: { readbytes: 1 } })
+		const second = await client.readStatus()
+		expect(second?.playback).toEqual({ ...first?.playback, time: 90, position: 0.5 })
+		expect(second?.media).toEqual(first?.media)
+		expect(second?.media.sourceUri).toMatch(/^file:/)
+		expect(playlistReads).toBe(1)
+
+		// Whoever reads a status may annotate it. The next one starts clean.
+		if (second) second.media.sourceUri = "file:///C:/elsewhere.mkv"
+		raw.time = 91
+		expect((await client.readStatus())?.media).toEqual(first?.media)
+
+		raw.state = "paused"
+		expect((await client.readStatus())?.status).toBe("paused")
+		raw.information.category.meta.title = "Another name"
+		expect((await client.readStatus())?.media.title).toBe("Another name")
+	})
+
+	it("drops an uploaded cover the moment it expires, in the middle of a file", async () => {
+		vi.useFakeTimers()
+		vi.setSystemTime(new Date("2026-09-22T00:00:00Z"))
+		const client = new Client()
+		const raw = JSON.parse(fixture("audio-no-art.status"))
+		raw.information.category.meta["X-COVER-URL"] = "https://example.org/cover.jpg"
+		raw.information.category.meta["X-EXPIRY-DATE"] = "2026-09-22T00:01:00Z"
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({ status: 200, text: async () => JSON.stringify(raw) })),
+		)
+		expect((await client.readStatus())?.media.artworkUrl).toBe("https://example.org/cover.jpg")
+		raw.time += 30
+		vi.setSystemTime(new Date("2026-09-22T00:00:30Z"))
+		expect((await client.readStatus())?.media.artworkUrl).toBe("https://example.org/cover.jpg")
+		raw.time += 31
+		vi.setSystemTime(new Date("2026-09-22T00:01:01Z"))
+		expect((await client.readStatus())?.media.artworkUrl).toBeUndefined()
 	})
 
 	it("handles a stream with no known duration", async () => {

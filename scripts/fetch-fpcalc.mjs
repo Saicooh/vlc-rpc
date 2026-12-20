@@ -7,24 +7,18 @@
  * Runs on postinstall, and again before packaging. Both are idempotent.
  */
 import { execFileSync } from "node:child_process"
-import { createWriteStream } from "node:fs"
-import { chmod, copyFile, mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { pipeline } from "node:stream/promises"
 import { fileURLToPath } from "node:url"
 
 const VERSION = "1.6.1"
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 
-/** The published asset per platform, and where the binary lands for us. */
-const TARGETS = {
-	"win32-x64": { asset: "windows-x86_64.zip", binary: "fpcalc.exe" },
-	"darwin-x64": { asset: "macos-x86_64.tar.gz", binary: "fpcalc" },
-	"darwin-arm64": { asset: "macos-arm64.tar.gz", binary: "fpcalc" },
-	"linux-x64": { asset: "linux-x86_64.tar.gz", binary: "fpcalc" },
-	"linux-arm64": { asset: "linux-arm64.tar.gz", binary: "fpcalc" },
-}
+const BINARY = "fpcalc.exe"
+/** src-tauri/build.rs embeds it from here. */
+const DEST = join(ROOT, "resources/bin/win32-x64", BINARY)
+const ASSET = `https://github.com/acoustid/chromaprint/releases/download/v${VERSION}/chromaprint-fpcalc-${VERSION}-windows-x86_64.zip`
 
 async function exists(path) {
 	try {
@@ -49,57 +43,43 @@ async function findBinary(dir, name) {
 }
 
 async function main() {
-	const key = `${process.platform}-${process.arch}`
-	const target = TARGETS[key]
-	if (!target) {
-		console.log(`fpcalc: no published build for ${key}, skipping`)
+	if (process.platform !== "win32") {
+		console.log("fpcalc: only the Windows build carries it, skipping")
+		return
+	}
+	if (await exists(DEST)) {
+		console.log("fpcalc: already present")
 		return
 	}
 
-	const destDir = join(ROOT, "resources", "bin", key)
-	const dest = join(destDir, target.binary)
-	if (await exists(dest)) {
-		console.log(`fpcalc: already present at resources/bin/${key}/${target.binary}`)
-		return
-	}
-
-	const url = `https://github.com/acoustid/chromaprint/releases/download/v${VERSION}/chromaprint-fpcalc-${VERSION}-${target.asset}`
-	console.log(`fpcalc: downloading ${VERSION} for ${key}`)
-
-	const response = await fetch(url)
+	console.log(`fpcalc: downloading ${VERSION}`)
+	const response = await fetch(ASSET)
 	if (!response.ok) {
-		throw new Error(`fpcalc: download failed with ${response.status} for ${url}`)
+		throw new Error(`fpcalc: download failed with ${response.status} for ${ASSET}`)
 	}
 
 	const work = await mkdtemp(join(tmpdir(), "fpcalc-"))
 	try {
-		const archive = join(work, target.asset.endsWith(".zip") ? "fpcalc.zip" : "fpcalc.tar.gz")
-		await pipeline(response.body, createWriteStream(archive))
+		const archive = join(work, "fpcalc.zip")
+		await writeFile(archive, Buffer.from(await response.arrayBuffer()))
 
-		if (archive.endsWith(".zip")) {
-			// Windows ships bsdtar, which reads zip. Expand-Archive through powershell 5.1 broke
-			// when launched from pwsh 7, which hands it the PowerShell 7 Archive module.
-			const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
-			execFileSync(tar, ["-xf", archive, "-C", work], { stdio: "inherit" })
-		} else {
-			execFileSync("tar", ["-xzf", archive, "-C", work], { stdio: "inherit" })
-		}
+		// Windows ships bsdtar, which reads zip. Expand-Archive through powershell 5.1 broke
+		// when launched from pwsh 7, which hands it the PowerShell 7 Archive module.
+		const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+		execFileSync(tar, ["-xf", archive, "-C", work], { stdio: "inherit" })
 
-		const found = await findBinary(work, target.binary)
+		const found = await findBinary(work, BINARY)
 		if (!found) {
-			throw new Error(`fpcalc: ${target.binary} was not in the archive`)
+			throw new Error(`fpcalc: ${BINARY} was not in the archive`)
 		}
 
-		await mkdir(destDir, { recursive: true })
 		// Copy rather than rename: the extraction lands in the OS temp directory,
 		// and a CI runner commonly puts that on a different volume from the
 		// workspace, where a rename fails with EXDEV. The temp tree is removed
 		// below either way.
-		await copyFile(found, dest)
-		if (process.platform !== "win32") {
-			await chmod(dest, 0o755)
-		}
-		console.log(`fpcalc: installed at resources/bin/${key}/${target.binary}`)
+		await mkdir(dirname(DEST), { recursive: true })
+		await copyFile(found, DEST)
+		console.log("fpcalc: installed")
 	} finally {
 		await rm(work, { recursive: true, force: true })
 	}

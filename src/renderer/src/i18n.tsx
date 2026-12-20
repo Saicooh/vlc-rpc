@@ -53,8 +53,6 @@ const ES: Record<string, string> = {
 	"Not available": "No disponible",
 	Portable: "Portable",
 	Installer: "Instalador",
-	"Could not determine; updates are manual":
-		"No se pudo determinar; las actualizaciones son manuales",
 	"The app looks for a release on its own every few hours.":
 		"La aplicación busca actualizaciones cada pocas horas.",
 	"Checking for updates.": "Buscando actualizaciones.",
@@ -103,8 +101,6 @@ const ES: Record<string, string> = {
 	"Use a Spanish episode title when available; fall back to English automatically.":
 		"Usa el título en español si existe; en caso contrario, usa el inglés.",
 	"Show episode thumbnails": "Mostrar miniaturas de episodios",
-	"Use an episode image when available. Otherwise, upload a frame from the local video to an image host for Discord.":
-		"Usa una imagen del episodio si existe. Si no, sube un fotograma del vídeo local para mostrarlo en Discord.",
 	Port: "Puerto",
 	"VLC listens on this port. 9080 unless you changed it.":
 		"VLC escucha en este puerto. Usa 9080 si no lo cambiaste.",
@@ -452,8 +448,6 @@ const ES: Record<string, string> = {
 	"Updating to {version}": "Actualizando a {version}",
 	"Opens the release page. This copy is portable, so it cannot replace itself: download {version} there and swap the file.":
 		"Abre la página de versiones. Esta copia portable no puede actualizarse sola: descarga {version} y reemplaza el archivo.",
-	"Opens the release page. The app could not tell how this copy was installed, so download {version} manually.":
-		"Abre la página de versiones. No se pudo determinar la instalación; descarga {version} manualmente.",
 	"Downloads {version}, installs it and restarts the app. VLC is not touched.":
 		"Descarga {version}, lo instala y reinicia la aplicación. VLC no se modifica.",
 	"The download of {version} did not finish. Pressing again starts it over, then the app restarts to install it.":

@@ -8,7 +8,7 @@ vi.mock("@main/core/logger", () => ({
 
 // Nothing here builds a Conf, but reading the cache's version number loads the
 // module that would, and electron is not there to be loaded under vitest.
-vi.mock("electron-conf/main", () => ({ Conf: vi.fn() }))
+vi.mock("@engine/storage", () => ({ Conf: vi.fn() }))
 
 import { CACHE_VERSION, type Cache } from "./music.cache"
 import { audioOverrideKey, fingerprintKey, musicKey } from "./music.key"

@@ -1,8 +1,7 @@
 import "./runtime"
 import { configService as config } from "@main/core/config"
-import { AppInfoHandler } from "@main/features/app/app-info.handler"
-import { Startup, shouldStartHidden } from "@main/features/app/app.startup"
-import { type InstallKind, UpdateHandler, Updater } from "@main/features/updates"
+import { AppInfoHandler, Startup, shouldStartHidden } from "@main/features/app"
+import { UpdateHandler, Updater } from "@main/features/updates"
 import { createServices } from "@main/services"
 import { TEMPORARY_DISABLES, TRAY_LABELS } from "@shared/tray"
 import { events, host, sync } from "./host"
@@ -12,9 +11,7 @@ const { discord, discordRpcHandler, imageProxy, systemClock } = createServices(
 	host.version,
 	__ACOUSTID_KEY__,
 )
-const install: InstallKind = host.installed
-	? { kind: "installed" }
-	: { kind: "portable", reason: "portable-launcher" }
+const install = host.installed ? "setup" : "portable"
 const startup = new Startup(install)
 new AppInfoHandler(startup)
 const updater = new Updater(systemClock, install)

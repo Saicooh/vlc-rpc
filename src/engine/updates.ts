@@ -1,29 +1,41 @@
 import { events, request, sync } from "./host"
 
-type Listener = (payload?: unknown) => void
-const listeners = new Map<string, Listener>()
-events.set("progress", (percent) => listeners.get("download-progress")?.({ percent }))
+interface UpdateEvents {
+	"update-available": { version: string }
+	"update-not-available": null
+	"download-progress": { percent: number }
+	"update-downloaded": { version: string }
+	error: unknown
+}
+
+type Listeners = { [E in keyof UpdateEvents]?: (payload: UpdateEvents[E]) => void }
+const listeners: Listeners = {}
+events.set("progress", (percent) => listeners["download-progress"]?.({ percent: Number(percent) }))
+
 export const autoUpdater = {
-	on: (name: string, fn: Listener) => listeners.set(name, fn),
-	async checkForUpdates() {
+	on<E extends keyof UpdateEvents>(name: E, listener: (payload: UpdateEvents[E]) => void): void {
+		Object.assign(listeners, { [name]: listener })
+	},
+	async checkForUpdates(): Promise<void> {
 		try {
 			const version = await request<string | null>("checkUpdate", [])
-			listeners.get(version ? "update-available" : "update-not-available")?.({ version })
+			if (version) listeners["update-available"]?.({ version })
+			else listeners["update-not-available"]?.(null)
 		} catch (error) {
-			listeners.get("error")?.(error)
+			listeners.error?.(error)
 			throw error
 		}
 	},
-	async downloadUpdate() {
+	async downloadUpdate(): Promise<void> {
 		try {
 			const version = await request<string>("downloadUpdate", [])
-			listeners.get("update-downloaded")?.({ version })
+			listeners["update-downloaded"]?.({ version })
 		} catch (error) {
-			listeners.get("error")?.(error)
+			listeners.error?.(error)
 			throw error
 		}
 	},
-	quitAndInstall() {
+	quitAndInstall(): void {
 		sync("installUpdate")
 	},
 }

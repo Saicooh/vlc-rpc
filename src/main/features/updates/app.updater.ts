@@ -1,5 +1,5 @@
-import { join } from "node:path"
-import { is } from "@electron-toolkit/utils"
+import { appVersion, isDev, openExternal } from "@engine/desktop"
+import { autoUpdater } from "@engine/updates"
 import type { Clock } from "@main/core/clock"
 import { logger } from "@main/core/logger"
 import type {
@@ -7,10 +7,7 @@ import type {
 	UpdateCheckResult,
 	UpdateInstallKind,
 } from "@shared/updates/update.types"
-import { type BrowserWindow, app, shell } from "electron"
-import { type UpdateInfo, autoUpdater } from "electron-updater"
-import type { InstallKind } from "./updates.install-kind"
-import { createUpdaterLogger, describeError } from "./updates.log"
+import { describeError } from "./updates.log"
 
 /**
  * The app lives in the tray and starts with Windows, so an install can run for
@@ -35,7 +32,7 @@ const RELEASES_URL = "https://github.com/Saicooh/vlc-rpc/releases/latest"
 type Phase = { kind: "idle" } | { kind: "checking" } | { kind: "downloading" }
 
 export class Updater {
-	private notify?: (value: UpdateAvailability) => void
+	private notify: (value: UpdateAvailability) => void = () => {}
 	private phase: Phase = { kind: "idle" }
 	/**
 	 * The announcement itself, rather than a flag saying it was made. A release
@@ -52,30 +49,15 @@ export class Updater {
 
 	constructor(
 		private readonly clock: Clock,
-		private readonly install: InstallKind,
+		private readonly install: UpdateInstallKind,
 	) {
-		this.configureUpdater()
 		this.registerAutoUpdateEvents()
 
 		logger.info("Auto updater service initialized", {
-			installedAs: this.install.kind,
-			reason: this.install.kind === "installed" ? "uninstaller-present" : this.install.reason,
-			isDev: is.dev,
-			platform: process.platform,
-			version: app.getVersion(),
+			installedAs: this.install,
+			isDev,
+			version: appVersion,
 		})
-	}
-
-	public setMainWindow(window: BrowserWindow): void {
-		this.bindNotifications((value) => {
-			if (!window.isDestroyed()) window.webContents.send("update:availability", value)
-		})
-
-		window.on("show", () => {
-			this.checkOnOpenedWindow()
-		})
-
-		logger.info("Main window set for auto updater notifications")
 	}
 
 	/**
@@ -115,24 +97,11 @@ export class Updater {
 		this.clearRetry()
 	}
 
-	private configureUpdater(): void {
-		// electron-updater logs the release url, the download url and the local
-		// install path at info level, so it writes through a redacting shim.
-		autoUpdater.logger = createUpdaterLogger(logger)
-		autoUpdater.autoDownload = false
-		autoUpdater.autoInstallOnAppQuit = this.install.kind === "installed"
-
-		if (is.dev) {
-			autoUpdater.updateConfigPath = join(process.cwd(), "dev-app-update.yml")
-			autoUpdater.forceDevUpdateConfig = true
-		}
-	}
-
 	private registerAutoUpdateEvents(): void {
 		autoUpdater.on("update-available", (info) => {
 			logger.info("Update available", {
 				version: info.version,
-				installedAs: this.install.kind,
+				installedAs: this.install,
 			})
 			this.onCheckSucceeded()
 			this.announce(info)
@@ -165,7 +134,7 @@ export class Updater {
 		autoUpdater.on("update-downloaded", (info) => {
 			logger.info("Update downloaded", {
 				version: info.version,
-				installedAs: this.install.kind,
+				installedAs: this.install,
 			})
 			this.phase = { kind: "idle" }
 			this.lastLoggedPercent = -1
@@ -213,7 +182,7 @@ export class Updater {
 	 * A download already under way outranks the feed: it is the same version,
 	 * further along.
 	 */
-	private announce(info: UpdateInfo): void {
+	private announce(info: { version: string }): void {
 		if (this.availability.kind !== "none" && this.availability.version === info.version) return
 
 		this.setAvailability({ kind: "available", version: info.version })
@@ -221,7 +190,7 @@ export class Updater {
 
 	private setAvailability(next: UpdateAvailability): void {
 		this.availability = next
-		this.sendAvailability()
+		this.notify(next)
 	}
 
 	private announcedVersion(): string | null {
@@ -264,11 +233,8 @@ export class Updater {
 		this.retryTimer = null
 	}
 
-	public bindNotifications(send: (value: UpdateAvailability) => void) {
+	public bindNotifications(send: (value: UpdateAvailability) => void): void {
 		this.notify = send
-	}
-	private sendAvailability() {
-		this.notify?.(this.availability)
 	}
 
 	/** What stands right now, for a renderer that mounted after it was found. */
@@ -278,7 +244,7 @@ export class Updater {
 
 	/** The scheduled check. Its answer is the announcement, so nothing reads the result. */
 	public async checkForUpdates(): Promise<void> {
-		if (is.dev && !process.env.FORCE_UPDATE_CHECK) {
+		if (isDev && !process.env.FORCE_UPDATE_CHECK) {
 			logger.info("Skip update check in development mode (set FORCE_UPDATE_CHECK=1 to override)")
 			return
 		}
@@ -305,8 +271,8 @@ export class Updater {
 		this.lastCheckAt = this.clock.now()
 
 		logger.info("Checking for updates", {
-			currentVersion: app.getVersion(),
-			installedAs: this.install.kind,
+			currentVersion: appVersion,
+			installedAs: this.install,
 			retryAttempt: this.retryAttempt,
 		})
 
@@ -331,7 +297,7 @@ export class Updater {
 	}
 
 	public downloadUpdate(): void {
-		if (this.install.kind !== "installed") {
+		if (this.install !== "setup") {
 			// The update feed lists the installer, so what would land in the cache
 			// is not the portable executable this copy is made of.
 			logger.info("Copy without a confirmed installer asked for a download; opening releases")
@@ -350,7 +316,7 @@ export class Updater {
 
 	/** Only an installed copy can do this: a portable one is sent to the release page. */
 	public installNow(): void {
-		if (this.install.kind !== "installed") {
+		if (this.install !== "setup") {
 			void this.openReleasePage()
 			return
 		}
@@ -358,7 +324,7 @@ export class Updater {
 		logger.info("Installing update and restarting")
 		setImmediate(() => {
 			try {
-				autoUpdater.quitAndInstall(true, true)
+				autoUpdater.quitAndInstall()
 			} catch (error) {
 				const version = this.announcedVersion()
 				if (version !== null) this.setAvailability({ kind: "failed", version })
@@ -369,7 +335,7 @@ export class Updater {
 
 	public async openReleasePage(): Promise<void> {
 		try {
-			await shell.openExternal(RELEASES_URL)
+			openExternal(RELEASES_URL)
 			logger.info("Opened the release page")
 		} catch (error) {
 			logger.error("Error opening the release page", describeError(error))
@@ -377,7 +343,7 @@ export class Updater {
 	}
 
 	public getInstallationType(): UpdateInstallKind {
-		return this.install.kind === "installed" ? "setup" : this.install.kind
+		return this.install
 	}
 
 	public getUpdateStatus(): {
@@ -387,10 +353,10 @@ export class Updater {
 		currentVersion: string
 	} {
 		return {
-			isPortable: this.install.kind !== "installed",
+			isPortable: this.install === "portable",
 			updateCheckInProgress: this.phase.kind === "checking",
 			retryCount: this.retryAttempt,
-			currentVersion: app.getVersion(),
+			currentVersion: appVersion,
 		}
 	}
 }

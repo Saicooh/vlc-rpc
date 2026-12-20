@@ -1,5 +1,5 @@
+import { Conf } from "@engine/storage"
 import type { Clock } from "@main/core/clock"
-import { Conf } from "electron-conf/main"
 import type { Override, OverrideEntry, OverrideInput } from "./overrides.types"
 
 interface OverridesSchema {

@@ -1,7 +1,7 @@
 // The host supplies these functions in a private context on one Rust thread.
 // Only channels registered by registerHandler are reachable from the renderer.
 declare function nativeSync(op: string, args: string): string
-declare function nativeStart(id: number, op: string, args: string): void
+declare function nativeStart(id: number, op: string, args: string, images?: object[]): void
 declare function nativeCancel(id: number): void
 declare function nativeReply(id: number, ok: boolean, body: string): void
 export function sync<T>(op: string, ...args: unknown[]): T {
@@ -14,7 +14,6 @@ export const host = sync<{
 	version: string
 	dev: boolean
 	installed: boolean
-	root: string
 	tmp: string
 	argv: string[]
 	env: Record<string, string>
@@ -23,7 +22,12 @@ export const host = sync<{
 
 let next = 0
 const waiting = new Map<number, (error: string | null, value: unknown) => void>()
-export function request<T>(op: string, args: unknown[], signal?: AbortSignal): Promise<T> {
+export function request<T>(
+	op: string,
+	args: unknown[],
+	signal?: AbortSignal,
+	images?: object[],
+): Promise<T> {
 	return new Promise((resolve, reject) => {
 		const id = ++next
 		const abort = () => {
@@ -44,18 +48,18 @@ export function request<T>(op: string, args: unknown[], signal?: AbortSignal): P
 				)
 			else resolve(value as T)
 		})
-		nativeStart(id, op, JSON.stringify(args))
+		nativeStart(id, op, JSON.stringify(args), images)
 	})
 }
 
-type Handler = (...args: unknown[]) => unknown
+export type Handler = (...args: unknown[]) => unknown
 export const handlers = new Map<string, Handler>()
 export const events = new Map<string, (data: unknown) => void>()
 Object.assign(globalThis, {
-	complete(id: number, error: string | null, body: string) {
+	complete(id: number, error: string | null, value: unknown) {
 		const done = waiting.get(id)
 		waiting.delete(id)
-		done?.(error, JSON.parse(body))
+		done?.(error, value)
 	},
 	async dispatch(id: number, channel: string, body: string) {
 		try {

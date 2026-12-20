@@ -39,8 +39,6 @@ function fakeUploader(uploadImage: Uploader["uploadImage"] = async () => null): 
 		parseMetadataTags: () => ({
 			imageUrl: null,
 			isExpired: false,
-			appVersion: null,
-			processedBy: null,
 		}),
 		generateMetadataTags: () => ({}),
 		uploadImage,
@@ -66,10 +64,20 @@ describe("Resolver caching", () => {
 		const resolver = new Resolver(vlc, fakeStore(), fakeUploader())
 
 		await resolver.fetch(
-			status({ artist: "Christian Nodal", album: "Ahora", title: "Probablemente" }),
+			status({
+				artworkUrl: "https://example.org/art.jpg",
+				artist: "Christian Nodal",
+				album: "Ahora",
+				title: "Probablemente",
+			}),
 		)
 		await resolver.fetch(
-			status({ artist: "Christian Nodal", album: "Ahora", title: "Otra Cancion" }),
+			status({
+				artworkUrl: "https://example.org/art.jpg",
+				artist: "Christian Nodal",
+				album: "Ahora",
+				title: "Otra Cancion",
+			}),
 		)
 
 		expect(calls).toBe(1)
@@ -85,8 +93,20 @@ describe("Resolver caching", () => {
 		} as unknown as VlcClient
 		const resolver = new Resolver(vlc, fakeStore(), fakeUploader())
 
-		await resolver.fetch(status({ artist: "Christian Nodal", album: "Ahora" }))
-		await resolver.fetch(status({ artist: "Christian Nodal", album: "Forajido" }))
+		await resolver.fetch(
+			status({
+				artworkUrl: "https://example.org/art.jpg",
+				artist: "Christian Nodal",
+				album: "Ahora",
+			}),
+		)
+		await resolver.fetch(
+			status({
+				artworkUrl: "https://example.org/art.jpg",
+				artist: "Christian Nodal",
+				album: "Forajido",
+			}),
+		)
 
 		expect(calls).toBe(2)
 	})
@@ -104,7 +124,13 @@ describe("Resolver caching", () => {
 		expect(await resolver.fetch(null)).toEqual({ kind: "no-artwork" })
 		expect(calls).toBe(0)
 
-		await resolver.fetch(status({ artist: "Christian Nodal", album: "Ahora" }))
+		await resolver.fetch(
+			status({
+				artworkUrl: "https://example.org/art.jpg",
+				artist: "Christian Nodal",
+				album: "Ahora",
+			}),
+		)
 		expect(calls).toBe(1)
 	})
 })
@@ -122,6 +148,18 @@ describe("Resolver outcomes", () => {
 
 	afterEach(() => {
 		rmSync(root, { recursive: true, force: true })
+	})
+
+	it("uses a known media URI without requesting the playlist again", async () => {
+		const vlc = fakeVlc()
+		const playlist = vi.spyOn(vlc, "getCurrentFileUri")
+		const store = fakeStore()
+		const pathFor = vi.spyOn(store, "vlcUriToFilePath")
+		const resolver = new Resolver(vlc, store, fakeUploader())
+		const sourceUri = "file:///C:/music/track.mp3"
+		await resolver.fetch(status({ sourceUri, artworkUrl }))
+		expect(playlist).not.toHaveBeenCalled()
+		expect(pathFor).toHaveBeenCalledWith(sourceUri)
 	})
 
 	it("shares an upload between concurrent consumers of the same album", async () => {
@@ -230,9 +268,12 @@ describe("Resolver outcomes", () => {
 	})
 
 	it("reports no artwork when the file has none embedded", async () => {
-		const resolver = new Resolver(fakeVlc(), fakeStore(), fakeUploader())
+		const vlc = fakeVlc()
+		const playlist = vi.spyOn(vlc, "getCurrentFileUri")
+		const resolver = new Resolver(vlc, fakeStore(), fakeUploader())
 
 		const outcome = await resolver.fetch(status({ artist: "Christian Nodal", album: "Ahora" }))
+		expect(playlist).not.toHaveBeenCalled()
 
 		expect(outcome).toEqual({ kind: "no-artwork" })
 	})

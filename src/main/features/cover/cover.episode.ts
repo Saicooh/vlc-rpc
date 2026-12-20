@@ -3,6 +3,7 @@ import { access, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isHttpUrl } from "@main/core/image"
 import { logger } from "@main/core/logger"
 import { parse, takeTrailingSeason } from "@main/features/catalog/catalog.parser"
 import type { CatalogResult } from "@main/features/catalog/catalog.types"
@@ -23,15 +24,6 @@ interface EpisodeImage {
 
 export interface EpisodeThumbnailLookup {
 	resolve(status: VlcStatus, catalog: CatalogResult | null): Promise<string | null>
-}
-
-function webUrl(value: string | null | undefined): value is string {
-	if (!value) return false
-	try {
-		return ["http:", "https:"].includes(new URL(value).protocol)
-	} catch {
-		return false
-	}
 }
 
 function sameShow(left: string, right: string): boolean {
@@ -55,7 +47,7 @@ async function vlcExecutable(): Promise<string> {
 			// A portable VLC may instead be on PATH.
 		}
 	}
-	return process.platform === "win32" ? "vlc.exe" : "vlc"
+	return "vlc.exe"
 }
 
 export async function captureEpisodeFrame(
@@ -212,7 +204,7 @@ export class EpisodeThumbnailResolver implements EpisodeThumbnailLookup {
 		if (!frame || !this.uploadsEnabled() || !(await this.contentAllowed(status))) return null
 		try {
 			const uploaded = await this.uploader.uploadImage(frame, "episode.jpg", 24)
-			return this.uploadsEnabled() && uploaded && webUrl(uploaded.url) ? uploaded.url : null
+			return this.uploadsEnabled() && uploaded && isHttpUrl(uploaded.url) ? uploaded.url : null
 		} catch (error) {
 			logger.warn(`Episode thumbnail upload failed: ${error}`)
 			return null
@@ -245,7 +237,7 @@ export class EpisodeThumbnailResolver implements EpisodeThumbnailLookup {
 				)
 				if (!response?.ok) continue
 				const found = (await response.json()) as EpisodeImage
-				const image = [found.image?.original, found.image?.medium].find(webUrl)
+				const image = [found.image?.original, found.image?.medium].find(isHttpUrl)
 				if (image) return image
 				// A verified episode with no still will not gain one from another spelling.
 				return null

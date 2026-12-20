@@ -5,6 +5,7 @@
 
 mod desktop;
 mod engine;
+mod local;
 mod network;
 mod platform;
 mod rpc;
@@ -42,6 +43,13 @@ fn test_controls(app: tauri::AppHandle) {
 }
 
 fn main() {
+    // Tauri IPC can use the presence thread's reactor. Opening the first
+    // window would otherwise start a second pool with one worker per CPU.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("Could not create the application runtime");
+    tauri::async_runtime::set(runtime.handle().clone());
     let builder = tauri::Builder::default();
     let builder = if cfg!(feature = "e2e") {
         builder
@@ -57,7 +65,7 @@ fn main() {
             desktop::request,
             desktop::open_external
         ])
-        .setup(|app| {
+        .setup(move |app| {
             let profile = platform::Profile::open().unwrap_or_else(|error| {
                 desktop::report_fatal(&error.to_string());
                 std::process::exit(1)
@@ -66,7 +74,7 @@ fn main() {
             if let Err(e) = desktop::tray(app.handle()) {
                 profile.log("warn", &e.to_string());
             }
-            Engine::start(app.handle(), profile)?;
+            Engine::start(app.handle(), profile, runtime)?;
             #[cfg(feature = "e2e")]
             test_controls(app.handle().clone());
             Ok(())

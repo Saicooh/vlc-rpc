@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises"
 import { expect, test } from "./fixtures"
 
 test.skip(process.platform !== "win32", "Published builds and this desktop harness target Windows")
@@ -52,8 +51,7 @@ test("hides a file across restart, excludes subfolders and restores visibility",
 		.boundingBox()
 	if (!panelRect) throw new Error("Visibility panel is missing")
 	expect(panelRect.x + panelRect.width).toBeLessThanOrEqual(viewport.width)
-	const zoomCapture = await session.capture()
-	await writeFile(testInfo.outputPath("excluded-folder-zoom.png"), zoomCapture)
+	await page.screenshot({ path: testInfo.outputPath("excluded-folder-zoom.png") })
 	await session.zoom(1)
 	session.playFile("file:///C:/Private/Week%201/Lesson.mkv")
 	await expect
@@ -155,7 +153,7 @@ test("saves a correction, survives closing to the tray and restores it after res
 		.poll(() => session.commands.at(-1)?.args?.activity?.details)
 		.toContain("My corrected movie")
 	await page.getByRole("button", { name: "Close", exact: true }).click()
-	await expect.poll(() => session.windowCount()).toBe(0)
+	await expect.poll(() => session.page.isClosed()).toBe(true)
 	expect(session.exitCode()).toBeNull()
 	await session.show(true)
 	await expect(session.page.getByRole("button", { name: "Edit correction" })).toBeVisible()
@@ -209,8 +207,20 @@ test("keeps tagged music, pause privacy, Unicode and episode frame choices", asy
 	expect(await page.evaluate(() => window.api.config.get("episodeFrameChoices"))).toEqual({})
 })
 
+test("moves the playback clock without animating the page", async ({ session }) => {
+	const { page } = session
+	const bar = page.locator(".bg-brand.origin-left")
+	const clock = page.locator("span", { hasText: /^\d+:\d\d(:\d\d)?$/ }).first()
+	await expect(bar).toBeVisible()
+	const before = await clock.textContent()
+	const width = (await bar.boundingBox())?.width ?? 0
+	await expect.poll(() => clock.textContent()).not.toBe(before)
+	await page.waitForTimeout(2500)
+	expect((await bar.boundingBox())?.width ?? 0).toBeGreaterThan(width)
+	expect(await page.evaluate(() => document.getAnimations().length)).toBe(0)
+})
+
 test("applies tray choices and survives one that cannot be saved", async ({ session }) => {
-	test.skip(process.env.VLC_RPC_DESKTOP !== "tauri", "The harness cannot click Electron's tray")
 	const { page } = session
 	const activity = () => session.commands.at(-1)?.args?.activity
 	const enabled = () => page.evaluate(() => window.api.config.get("rpcEnabled"))

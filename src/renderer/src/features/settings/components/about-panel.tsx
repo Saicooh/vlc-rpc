@@ -2,7 +2,7 @@ import { Button } from "@renderer/components/ui/button"
 import { Panel, Row } from "@renderer/components/ui/panel"
 import { useT } from "@renderer/i18n"
 import { logger } from "@renderer/lib/utils"
-import type { UpdateCheckResult } from "@shared/updates/update.types"
+import type { UpdateCheckResult, UpdateInstallKind } from "@shared/updates/update.types"
 import { useState } from "react"
 import type { SystemInfo } from "../system-info"
 
@@ -10,10 +10,9 @@ interface AboutPanelProps {
 	info: SystemInfo
 }
 
-const INSTALL_LABEL: Record<"portable" | "setup" | "unknown", string> = {
+const INSTALL_LABEL: Record<UpdateInstallKind, string> = {
 	portable: "Portable",
 	setup: "Installer",
-	unknown: "Could not determine; updates are manual",
 }
 
 /** Where the check the user asked for has got to. */

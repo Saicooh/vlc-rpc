@@ -1,3 +1,4 @@
+import { imageMimeType, isHttpUrl } from "@main/core/image"
 import { logger } from "@main/core/logger"
 import type { FileMetadata } from "@shared/config/app-config"
 
@@ -41,15 +42,6 @@ interface RaceWinner {
 export interface UploadedImage {
 	url: string
 	expiryHours: number
-}
-
-function isUsableUrl(value: string): boolean {
-	try {
-		const { protocol } = new URL(value.trim())
-		return protocol === "http:" || protocol === "https:"
-	} catch {
-		return false
-	}
 }
 
 function errorName(error: unknown): string {
@@ -133,7 +125,7 @@ export class Uploader {
 		)
 		if (entrants.length === 0) return null
 		logger.info(`Racing ${entrants.length} upload services: ${filename} (${fileSize} bytes)`)
-		const image = new Blob([Uint8Array.from(imageBuffer)], { type: this.getMimeType(filename) })
+		const image = new Blob([new Uint8Array(imageBuffer)], { type: imageMimeType(filename) })
 
 		const attempts = entrants.map((service) => {
 			const controller = new AbortController()
@@ -192,7 +184,7 @@ export class Uploader {
 		try {
 			const url = await service.upload({ ...request, signal: controller.signal })
 
-			if (url && isUsableUrl(url)) {
+			if (url && isHttpUrl(url)) {
 				return { service, url, controller }
 			}
 
@@ -357,26 +349,6 @@ export class Uploader {
 		return `${url.replace(/\/+$/, "")}/preview`
 	}
 
-	private getMimeType(filename: string): string {
-		const ext = filename.toLowerCase().split(".").pop()
-
-		switch (ext) {
-			case "jpg":
-			case "jpeg":
-				return "image/jpeg"
-			case "png":
-				return "image/png"
-			case "gif":
-				return "image/gif"
-			case "webp":
-				return "image/webp"
-			case "bmp":
-				return "image/bmp"
-			default:
-				return "image/jpeg"
-		}
-	}
-
 	public generateMetadataTags(imageUrl: string, expiryDate?: Date): Partial<FileMetadata> {
 		const tags: Partial<FileMetadata> = {
 			"X-COVER-URL": imageUrl,
@@ -394,33 +366,16 @@ export class Uploader {
 	public parseMetadataTags(metadata: Partial<FileMetadata>): {
 		imageUrl: string | null
 		isExpired: boolean
-		appVersion: string | null
-		processedBy: string | null
 	} {
 		const imageUrl = metadata["X-COVER-URL"] || null
-		const appVersion = metadata["X-APP-VERSION"] || null
-		const processedBy = metadata["X-PROCESSED-BY"] || null
 		const expiryDateStr = metadata["X-EXPIRY-DATE"]
 
 		// Discord's proxy returns 502 for files.catbox.moe even when the original
 		// JPEG loads locally. Discard those cached links along with other dead hosts.
-		let isExpired =
+		const obsolete =
 			imageUrl !== null &&
 			/^https?:\/\/files\.catbox\.moe\/|tempfile\.org\/.+\/download$|[/.]uguu\.se\//i.test(imageUrl)
-		if (!isExpired && expiryDateStr) {
-			try {
-				const expiryDate = new Date(expiryDateStr)
-				isExpired = expiryDate.getTime() < Date.now()
-			} catch (error) {
-				logger.warn(`Invalid expiry date format: ${expiryDateStr}`)
-			}
-		}
-
-		return {
-			imageUrl,
-			isExpired,
-			appVersion,
-			processedBy,
-		}
+		const expired = !!expiryDateStr && Date.parse(expiryDateStr) <= Date.now()
+		return { imageUrl, isExpired: obsolete || expired }
 	}
 }

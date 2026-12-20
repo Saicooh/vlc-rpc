@@ -1,6 +1,6 @@
 import { Buffer } from "buffer"
+import { logger } from "@main/core/logger"
 import { host, request, sync } from "./host"
-import { logger } from "./logger"
 
 class Controller {
 	private readonly listeners = new Set<() => void>()
@@ -15,40 +15,28 @@ class Controller {
 		this.listeners.clear()
 	}
 }
-const timers = new Map<number, Controller>()
+declare function nativeTimer(id: number, delay: number | null): void
+const timers = new Map<number, () => void>()
 let nextTimer = 0
 function schedule(callback: () => void, ms = 0, repeat = false) {
 	const id = ++nextTimer
-	const controller = new Controller()
-	timers.set(id, controller)
-	// The native side takes whole milliseconds and reads anything else as zero.
-	const delay = Math.max(0, Math.trunc(ms) || 0)
-	const tick = () =>
-		request("sleep", [delay], controller.signal as unknown as AbortSignal)
-			.then(
-				() => {
-					if (!timers.has(id)) return
-					if (repeat) void tick()
-					else timers.delete(id)
-					callback()
-				},
-				() => {},
-			)
-			.catch((error) => logger.error(String(error)))
-	void tick()
+	const delay = Number.isFinite(ms) ? Math.max(0, Math.trunc(ms)) : 0
+	timers.set(id, () => {
+		if (repeat) nativeTimer(id, delay)
+		else timers.delete(id)
+		callback()
+	})
+	nativeTimer(id, delay)
 	return id
 }
 function cancel(id: number) {
-	timers.get(id)?.abort()
-	timers.delete(id)
+	if (timers.delete(id)) nativeTimer(id, null)
 }
 
 class WebUrl {
 	readonly protocol: string
 	readonly pathname: string
 	private readonly href: string
-	username = ""
-	password = ""
 	constructor(input: string, base?: string) {
 		const [href, protocol, path] = sync<[string, string, string]>("url", input, base)
 		this.href = href
@@ -56,12 +44,7 @@ class WebUrl {
 		this.pathname = path
 	}
 	toString() {
-		return this.password
-			? this.href.replace(
-					"://",
-					`://${encodeURIComponent(this.username)}:${encodeURIComponent(this.password)}@`,
-				)
-			: this.href
+		return this.href
 	}
 }
 class SearchParams {
@@ -72,18 +55,25 @@ class SearchParams {
 			.join("&")
 	}
 }
+declare function nativeImage(data: Uint8Array): object
 class ImageBlob {
-	readonly data: string
+	readonly data: object
 	readonly type: string
-	constructor(parts: Uint8Array[], options: { type: string }) {
-		this.data = Buffer.concat(parts).toString("base64")
+	constructor([image]: [Uint8Array], options: { type: string }) {
+		this.data = nativeImage(image)
 		this.type = options.type
 	}
 }
 class Multipart {
 	fields: unknown[] = []
+	images: object[] = []
 	append(key: string, value: string | ImageBlob, name?: string) {
-		this.fields.push([key, value, name])
+		if (typeof value === "string") {
+			this.fields.push([key, value])
+		} else {
+			this.fields.push([key, { type: value.type }, name])
+			this.images.push(value.data)
+		}
 	}
 }
 
@@ -91,7 +81,7 @@ interface Reply {
 	status: number
 	headers: Record<string, string>
 	text?: string
-	binary?: string
+	binary?: ArrayBuffer
 }
 async function fetchResource(url: string, init: RequestInit = {}) {
 	const body = init.body
@@ -104,19 +94,21 @@ async function fetchResource(url: string, init: RequestInit = {}) {
 			body instanceof Multipart ? body.fields : body?.toString(),
 		],
 		init.signal ?? undefined,
+		body instanceof Multipart ? body.images : undefined,
 	)
 	const bytes = () =>
-		response.binary !== undefined
-			? Buffer.from(response.binary, "base64")
-			: Buffer.from(response.text ?? "")
+		response.binary ? Buffer.from(response.binary) : Buffer.from(response.text ?? "")
 	const text = () => response.text ?? bytes().toString("utf8")
 	return {
+		get base64() {
+			return response.binary ? new Uint8Array(response.binary).toBase64() : undefined
+		},
 		ok: response.status >= 200 && response.status < 300,
 		status: response.status,
 		headers: { get: (key: string) => response.headers[key.toLowerCase()] ?? null },
 		json: async () => JSON.parse(text()),
 		text: async () => text(),
-		arrayBuffer: async () => Uint8Array.from(bytes()).buffer,
+		arrayBuffer: async () => response.binary ?? bytes().buffer,
 		body: {
 			cancel: async () => {},
 			getReader() {
@@ -137,15 +129,15 @@ async function fetchResource(url: string, init: RequestInit = {}) {
 
 Object.assign(globalThis, {
 	Buffer,
-	console: { ...logger, log: logger.info, debug: logger.info },
-	process: {
-		platform: "win32",
-		arch: "x64",
-		argv: host.argv,
-		env: host.env,
-		resourcesPath: host.root,
-		cwd: () => host.root,
+	fireTimer(id: number) {
+		try {
+			timers.get(id)?.()
+		} catch (error) {
+			logger.error(String(error))
+		}
 	},
+	console: { ...logger, log: logger.info, debug: logger.info },
+	process: { argv: host.argv, env: host.env },
 	setTimeout: schedule,
 	setImmediate: schedule,
 	clearTimeout: cancel,

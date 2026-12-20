@@ -5,7 +5,7 @@
 	"build": {
 		"beforeBuildCommand": "npm run build:assets",
 		"beforeDevCommand": "npm run build:assets",
-		"frontendDist": "../out/tauri"
+		"frontendDist": "../out/renderer"
 	},
 	"app": {
 		"windows": [],

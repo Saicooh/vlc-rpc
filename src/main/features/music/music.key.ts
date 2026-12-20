@@ -49,7 +49,7 @@ export function audioOverrideKey(query: TrackQuery): string {
  * every line-up on an album would otherwise need its own correction. Whole
  * words keep "the beatles" apart from "the rolling stones".
  */
-export function sharesCredit(a: string, b: string): boolean {
+function sharesCredit(a: string, b: string): boolean {
 	return a === b || a.startsWith(`${b} `) || b.startsWith(`${a} `)
 }
 

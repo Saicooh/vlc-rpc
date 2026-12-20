@@ -78,10 +78,7 @@ const { store, rpcClients, nextLoginImpls, FakeRpc } = vi.hoisted(() => {
 	}
 })
 
-vi.mock("@xhayper/discord-rpc", () => ({
-	StatusDisplayType: { DETAILS: 2 },
-	Client: FakeRpc,
-}))
+vi.mock("@engine/rpc", () => ({ Client: FakeRpc }))
 
 vi.mock("@main/core/logger", () => ({
 	logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
@@ -333,7 +330,6 @@ describe("Discord Client connection recovery and concurrency", () => {
 		expect(rpcAt(0).destroyed).toBe(1)
 
 		rpcAt(0).emit("disconnected")
-		rpcAt(0).emit("error", new Error("stale error"))
 
 		expect(client.isConnected()).toBe(true)
 		await vi.advanceTimersByTimeAsync(60_000)

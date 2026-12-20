@@ -1,5 +1,39 @@
 # Changelog
 
+## 6.0.0
+
+### Major Changes
+
+- d862c27: VLC Discord RP is now a Rust and Tauri v2 app. It does everything the Electron version did and uses a fraction of the resources.
+
+  |                                   | 5.3.1 (Electron) | 6.0.0 (Rust) |             |
+  | --------------------------------- | ---------------- | ------------ | ----------- |
+  | Installer download                | 118 MB           | 4 MB         | 28x smaller |
+  | Installed size                    | 401 MB           | 11 MB        | 37x smaller |
+  | Memory in the tray, playing       | 114 MB           | 6 MB         | 19x less    |
+  | Memory with the window open       | 113 MB           | 70 MB        | 1.6x less   |
+  | Processor in the tray, playing    | 1.6% of a core   | 0.07%        | 22x less    |
+  | Processor in the tray, VLC closed | 0.5% of a core   | 0.05%        | 11x less    |
+  | Processor with the window open    | 30% of a core    | 0.8%         | 35x less    |
+  | Launch to first Discord activity  | 0.50 s           | 0.31 s       | 1.6x faster |
+  | Reopen the window from the tray   | 0.01 s           | 0.28 s       | slower      |
+
+  Reopening the window is slower on purpose: version 6 closes it completely to free its memory, where version 5 kept it loaded. Both versions ran on the same Windows 11 PC with the same simulated movie and a simulated Discord. [How it was measured](docs/TAURI.md#compared-with-the-electron-version).
+
+  Version 5 cannot update itself to this one. Exit it from the tray, install 6.0.0 and then uninstall the old version. The first launch copies your settings, privacy rules, corrections and caches, and leaves the old files untouched.
+
+### Minor Changes
+
+- Search saved corrections by artist, album, title or filename in Settings. Music corrections are grouped by artist and can apply across tracks on the same album with different guest credits. Matching now keeps letters from non-Latin alphabets. If an older correction lost those letters, save it again to match the full name.
+
+  Local covers use the image's actual format and links that Discord can display. When you turn off local uploads, your corrections and catalog artwork remain available.
+
+  The app uses less memory in the tray. It keeps the window open in the background when you have unsaved edits to a correction, a layout or your VLC settings.
+
+### Patch Changes
+
+- 1ae8bf4: Discord Rich Presence keeps trying to reconnect until Discord returns. The wait between attempts starts at five seconds and grows to one minute. You can still reconnect immediately. The app shares a single login across requests and keeps a working connection when Discord rejects an activity.
+
 ## 5.3.1
 
 ### Patch Changes

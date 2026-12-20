@@ -1,50 +1,19 @@
 import { execFile } from "node:child_process"
-import { existsSync } from "node:fs"
-import { join } from "node:path"
 import { promisify } from "node:util"
+import { hasFpcalc } from "@engine/desktop"
 import { logger } from "@main/core/logger"
-import { app } from "electron"
 import type { AudioFingerprinter, FingerprintOutcome } from "./music.types"
 
 const run = promisify(execFile)
+
+/** The host carries the binary inside the app and unpacks it for each run. */
+const BINARY = "fpcalc.exe"
 
 /** Measured at 0.26 s on a four minute mp3, so this is a hung process, not a slow one. */
 const TIMEOUT_MS = 10_000
 
 /** The fingerprint of that same file was 3.7 KB. This is room for a pathological file. */
 const MAX_OUTPUT_BYTES = 256 * 1024
-
-export interface FpcalcLocation {
-	packaged: boolean
-	resourcesPath: string
-	appPath: string
-	platform: string
-	arch: string
-}
-
-/**
- * Where the binary is, which differs between the two ways this app runs.
- * Packaged, electron-builder copies the binary beside the app through
- * extraResources, keeping it outside the asar archive and executable. In
- * development it sits where scripts/fetch-fpcalc.mjs puts it, inside the repository.
- */
-export function fpcalcPath(location: FpcalcLocation): string {
-	const root = location.packaged
-		? join(location.resourcesPath, "resources")
-		: join(location.appPath, "resources")
-	const binary = location.platform === "win32" ? "fpcalc.exe" : "fpcalc"
-	return join(root, "bin", `${location.platform}-${location.arch}`, binary)
-}
-
-function installedPath(): string {
-	return fpcalcPath({
-		packaged: app.isPackaged,
-		resourcesPath: process.resourcesPath,
-		appPath: app.getAppPath(),
-		platform: process.platform,
-		arch: process.arch,
-	})
-}
 
 /**
  * `failed` rather than a throw for every shape of bad output, including output
@@ -69,20 +38,13 @@ export function parseFpcalc(stdout: string): FingerprintOutcome {
 
 /**
  * Chromaprint's fpcalc, run over the file VLC is playing. It is a third party
- * binary fetched per build, not a dependency, so the honest answer on an
- * install that does not have it is that this step is absent.
+ * binary fetched per build, not a dependency, so the honest answer from a
+ * build made without it is that this step is absent.
  */
 export class Fpcalc implements AudioFingerprinter {
-	public readonly available: boolean
-	private readonly binary: string
-
-	constructor(binary: string = installedPath()) {
-		this.binary = binary
-		this.available = existsSync(binary)
+	constructor(public readonly available: boolean = hasFpcalc) {
 		if (!this.available) {
-			// Once, at startup. A platform with no published build, or an install
-			// whose postinstall never downloaded it.
-			logger.info("Audio fingerprinting is off: fpcalc is not installed for this platform")
+			logger.info("Audio fingerprinting is off: this build carries no fpcalc")
 		}
 	}
 
@@ -96,7 +58,7 @@ export class Fpcalc implements AudioFingerprinter {
 			// user's playlist and a command string would let a filename become
 			// part of the command. The timeout and the buffer cap are what keep a
 			// file that decodes forever from holding the poll loop.
-			const { stdout } = await run(this.binary, ["-json", filePath], {
+			const { stdout } = await run(BINARY, ["-json", filePath], {
 				timeout: TIMEOUT_MS,
 				maxBuffer: MAX_OUTPUT_BYTES,
 				windowsHide: true,

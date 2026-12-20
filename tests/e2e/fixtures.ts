@@ -7,8 +7,7 @@ import { type Socket, createServer as ipcServer } from "node:net"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { type Browser, chromium } from "@playwright/test"
-import { type ElectronApplication, type Page, _electron, test as base } from "@playwright/test"
+import { type Browser, type Page, test as base, chromium } from "@playwright/test"
 import type { AppConfig } from "@shared/config/app-config"
 
 interface RpcMessage {
@@ -18,12 +17,10 @@ interface RpcMessage {
 }
 
 export class Session {
-	private app!: ElectronApplication
 	private launchedAt = 0
 	firstActivityMs?: number
 	private native?: ChildProcess
 	private browser?: Browser
-	private readonly tauri = process.env.VLC_RPC_DESKTOP === "tauri"
 
 	private async attach() {
 		const portFile = join(this.root, "profile/WebView2/EBWebView/DevToolsActivePort")
@@ -53,46 +50,20 @@ export class Session {
 			`WebView2 did not start. Exit ${this.native?.exitCode} ${error} ${log.slice(-1500)}`,
 		)
 	}
-	async zoom(factor: number) {
-		if (!this.tauri)
-			return this.app.evaluate(
-				({ BrowserWindow }, value) =>
-					BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(value),
-				factor,
-			)
+	async zoom(factor: 1 | 2) {
 		const before = await this.page.evaluate(() => window.innerWidth)
 		this.native?.stdin?.write(factor === 2 ? "zoom-in\n" : "zoom-out\n")
 		await this.page.waitForFunction((width) => window.innerWidth !== width, before)
 	}
-	async capture() {
-		if (this.tauri) return this.page.screenshot()
-		const data = await this.app.evaluate(async ({ BrowserWindow }) => {
-			const window = BrowserWindow.getAllWindows()[0]
-			if (!window) throw new Error("Missing Electron window")
-			return (await window.webContents.capturePage()).toPNG().toString("base64")
-		})
-		return Buffer.from(data, "base64")
-	}
-	async visible() {
-		if (this.tauri) return this.page.evaluate(() => window.api.app.isVisible())
-		return this.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible())
-	}
-	async windowCount() {
-		if (this.tauri) return this.page.isClosed() ? 0 : 1
-		return this.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+	visible() {
+		return this.page.evaluate(() => window.api.app.isVisible())
 	}
 	exitCode() {
-		return this.tauri ? this.native?.exitCode : this.app.process().exitCode
+		return this.native?.exitCode
 	}
 	async show(recreate = false) {
-		if (this.tauri) {
-			this.native?.stdin?.write("show\n")
-			if (recreate) await this.attach()
-			return
-		}
-		const reopened = recreate ? this.app.waitForEvent("window") : null
-		await this.app.evaluate(({ app }) => app.emit("activate"))
-		if (reopened) this.page = await reopened
+		this.native?.stdin?.write("show\n")
+		if (recreate) await this.attach()
 	}
 	/** The tray menu is native, so the test build takes its clicks on stdin. */
 	clickTray(id: string) {
@@ -106,7 +77,6 @@ export class Session {
 		return readFile(join(this.root, "profile/desktop.log"), "utf8")
 	}
 	private async close() {
-		if (!this.tauri) return this.app?.close()
 		const child = this.native
 		if (child && child.exitCode === null) {
 			const closed = once(child, "exit")
@@ -127,6 +97,25 @@ export class Session {
 	private root = ""
 	private rawStatus = ""
 	private playlist = ""
+	/** Produce fresh playback data on each poll during a tray benchmark. */
+	simulateMovie(closeAfterReply: boolean) {
+		const started = Date.now()
+		const status = JSON.parse(this.rawStatus)
+		status.length = 7200
+		const polls: { time: number; port: number | undefined }[] = []
+		this.vlc.prependListener("request", (request, response) => {
+			if (closeAfterReply) response.setHeader("Connection", "close")
+			if (!request.url?.includes("status.json")) return
+			const now = Date.now()
+			polls.push({ time: now, port: request.socket.remotePort })
+			status.time = Math.floor((now - started) / 1000)
+			status.position = status.time / status.length
+			status.stats.readpackets++
+			this.rawStatus = JSON.stringify(status)
+		})
+		return polls
+	}
+
 	async seedAnime() {
 		const work = {
 			title: "Anime Demo",
@@ -234,45 +223,24 @@ export class Session {
 	}
 
 	private async launch(trayOnly = false): Promise<void> {
-		const env = Object.fromEntries(
-			Object.entries(process.env).filter(
-				(entry): entry is [string, string] =>
-					entry[1] !== undefined && entry[0] !== "ELECTRON_RUN_AS_NODE",
-			),
-		)
-		if (this.tauri) {
-			this.launchedAt = performance.now()
-			this.native = spawn(
-				resolve(process.env.VLC_RPC_E2E_BINARY ?? "src-tauri/target/debug/vlc-rpc.exe"),
-				trayOnly ? ["--start-minimized"] : [],
-				{
-					env: {
-						...env,
-						APPDATA: this.root,
-						VLC_RPC_E2E_ROOT: this.root,
-						VLC_RPC_E2E_PIPE: this.pipe,
-						VLC_RPC_E2E_PORT: String(this.port),
-						WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=0",
-					},
-					stdio: ["pipe", "inherit", "inherit"],
-					windowsHide: true,
+		this.launchedAt = performance.now()
+		this.native = spawn(
+			resolve(process.env.VLC_RPC_E2E_BINARY ?? "src-tauri/target/debug/vlc-rpc.exe"),
+			trayOnly ? ["--start-minimized"] : [],
+			{
+				env: {
+					...process.env,
+					APPDATA: this.root,
+					VLC_RPC_E2E_ROOT: this.root,
+					VLC_RPC_E2E_PIPE: this.pipe,
+					VLC_RPC_E2E_PORT: String(this.port),
+					WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=0",
 				},
-			)
-			if (!trayOnly) await this.attach()
-			return
-		}
-		this.app = await _electron.launch({
-			args: [resolve("tests/e2e/launch.cjs")],
-			env: {
-				...env,
-				APPDATA: this.root,
-				VLC_RPC_E2E_ROOT: this.root,
-				VLC_RPC_E2E_PIPE: this.pipe,
-				VLC_RPC_E2E_PORT: String(this.port),
+				stdio: ["pipe", "inherit", "inherit"],
+				windowsHide: true,
 			},
-		})
-		this.page = await this.app.firstWindow()
-		await this.page.waitForLoadState("domcontentloaded")
+		)
+		if (!trayOnly) await this.attach()
 	}
 
 	async restart(): Promise<void> {

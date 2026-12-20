@@ -54,6 +54,43 @@ describe("media enrichment", () => {
 		},
 	)
 
+	it("redraws and asks again only when a poll brings something new", async () => {
+		vi.useFakeTimers()
+		const playing = status("Song", "file:///C:/song.mp3")
+		const getMediaInfo = vi.fn().mockResolvedValue({ ...playing, content_type: "audio" })
+		const presence = { kind: "cleared", reason: "playback-stopped" }
+		const getLastPresence = vi.fn(async () => ({ ...presence }))
+		vi.stubGlobal("window", { api: { media: { getMediaInfo }, discord: { getLastPresence } } })
+		const actions = await import("./media.actions")
+		const { vlcStatusStore } = await import("@renderer/features/vlc/vlc.store")
+		const { lastPresenceStore, mediaStore } = await import("./media.store")
+		vlcStatusStore.set("connected")
+		const poll = async (time: number, state: "playing" | "paused" = "playing") => {
+			const next = { ...playing, status: state, playback: { ...playing.playback, time } }
+			actions.updateFromVlcStatus(next)
+			await actions.refreshMediaInfo(next)
+			await actions.refreshLastPresence()
+		}
+		await poll(10)
+		const drawn = vi.fn()
+		mediaStore.listen(drawn)
+		lastPresenceStore.listen(drawn)
+		await poll(12)
+		await poll(14)
+		expect(drawn).not.toHaveBeenCalled()
+		expect(getMediaInfo).toHaveBeenCalledTimes(1)
+
+		await poll(16, "paused")
+		expect(drawn).toHaveBeenCalledTimes(1)
+		vi.advanceTimersByTime(10_000)
+		await poll(26)
+		expect(getMediaInfo).toHaveBeenCalledTimes(2)
+		actions.expireMediaInfo()
+		await poll(28)
+		expect(getMediaInfo).toHaveBeenCalledTimes(3)
+		vi.useRealTimers()
+	})
+
 	it("shares pending polls but lets a correction replace their result", async () => {
 		let finish!: (value: VlcStatus) => void
 		const playing = status("Song", "file:///C:/song.mp3")

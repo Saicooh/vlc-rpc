@@ -9,7 +9,6 @@ export class VlcStatusHandler {
 
 	private registerHandlers(): void {
 		registerHandler("vlc:status:get", async (forceUpdate = false) => {
-			logger.info(`Reading VLC status (forceUpdate: ${forceUpdate})`)
 			return await this.vlc.readStatus(forceUpdate)
 		})
 

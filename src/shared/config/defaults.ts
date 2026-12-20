@@ -35,9 +35,3 @@ export const DEFAULT_CONFIG: AppConfig = {
 }
 
 export const CONFIG_NAME = "vlc-rpc-config"
-
-export const VLC_CONFIG_PATHS = {
-	win32: "%APPDATA%\\vlc\\vlcrc",
-	darwin: "~/Library/Preferences/org.videolan.vlc/vlcrc",
-	linux: "~/.config/vlc/vlcrc",
-}

@@ -1,5 +1,5 @@
+import type { Activity } from "@engine/rpc"
 import type { DiscordPresenceData } from "@shared/presence/presence.types"
-import type { SetActivity } from "@xhayper/discord-rpc"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 const fakes = vi.hoisted(() => ({
@@ -17,8 +17,7 @@ vi.mock("@main/core/config", () => ({
 			key ? ({ rpcEnabled: true } as Record<string, unknown>)[key] : { largeImage: "logo" },
 	},
 }))
-vi.mock("@xhayper/discord-rpc", () => ({
-	StatusDisplayType: { DETAILS: 0 },
+vi.mock("@engine/rpc", () => ({
 	Client: class {
 		private listeners: Record<string, () => void> = {}
 		isConnected = false
@@ -229,7 +228,7 @@ describe("Discord activity text", () => {
 		const client = new Client({ now: () => Date.now() })
 		await client.connect()
 		const rpc = fakes.instances[0] as FakeRpc
-		rpc.user.setActivity.mockImplementation(async (activity: SetActivity) => {
+		rpc.user.setActivity.mockImplementation(async (activity: Activity) => {
 			const text = activity[rpcField]
 			if (typeof text === "string" && text.length < 2) throw new Error("Text too short")
 			return activity
@@ -262,7 +261,6 @@ describe("Discord activity text", () => {
 		expect(rpc.user.setActivity).toHaveBeenLastCalledWith({
 			largeImageKey: "logo",
 			instance: false,
-			statusDisplayType: 0,
 			details: "",
 			state: "",
 			type: 0,
@@ -272,7 +270,6 @@ describe("Discord activity text", () => {
 			largeImageKey: "logo",
 			largeImageText: "AB",
 			instance: false,
-			statusDisplayType: 0,
 			details: "🎵",
 			type: 0,
 		})

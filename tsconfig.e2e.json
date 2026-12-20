@@ -1,9 +1,7 @@
 {
-	"extends": "./tsconfig.node.json",
-	"include": ["playwright.config.ts", "tests/e2e/**/*.ts", "src/preload/index.d.ts"],
+	"extends": "./tsconfig.base.json",
+	"include": ["playwright.config.ts", "tests/e2e/**/*.ts", "src/renderer/src/host.ts"],
 	"compilerOptions": {
-		"composite": false,
-		"incremental": false,
-		"lib": ["ESNext", "DOM"]
+		"lib": ["ESNext", "DOM", "DOM.Iterable"]
 	}
 }

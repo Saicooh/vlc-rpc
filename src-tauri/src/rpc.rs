@@ -36,11 +36,12 @@ fn open() -> io::Result<NamedPipeClient> {
     }
 }
 fn frame(op: u32, body: &Value) -> Vec<u8> {
-    let bytes = body.to_string().into_bytes();
-    let mut buf = Vec::with_capacity(bytes.len() + 8);
+    let mut buf = Vec::with_capacity(512);
     buf.extend(op.to_le_bytes());
-    buf.extend((bytes.len() as u32).to_le_bytes());
-    buf.extend(bytes);
+    buf.extend([0; 4]);
+    serde_json::to_writer(&mut buf, body).expect("writing JSON into a Vec cannot fail");
+    let length = (buf.len() - 8) as u32;
+    buf[4..8].copy_from_slice(&length.to_le_bytes());
     buf
 }
 async fn receive(pipe: &mut NamedPipeClient) -> io::Result<Value> {
@@ -63,7 +64,7 @@ async fn receive(pipe: &mut NamedPipeClient) -> io::Result<Value> {
 }
 
 impl Discord {
-    pub async fn call(&self, app: &AppHandle, op: &str, arg: &Value) -> Outcome {
+    pub async fn call(&self, app: &AppHandle, op: &str, arg: Value) -> Outcome {
         let mut current = self.0.lock().await;
         if op == "activity" {
             let (tx, rx) = oneshot::channel();
@@ -71,7 +72,7 @@ impl Discord {
                 .as_ref()
                 .ok_or("Offline")?
                 .requests
-                .send((arg.clone(), tx))
+                .send((arg, tx))
                 .map_err(|_| "Disconnected")?;
             return rx.await.map_err(|_| "Disconnected")?;
         }
@@ -97,7 +98,7 @@ impl Discord {
         let (requests, rx) = mpsc::unbounded_channel();
         let (finished, done) = oneshot::channel();
         let engine = app.state::<Engine>().inner().clone();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             if serve(pipe, rx).await.is_err() {
                 engine.event("disconnected", Value::Null)
             }
@@ -139,11 +140,10 @@ async fn serve(
             request = requests.recv(), if pending.is_none() => {
                 let Some((activity, reply)) = request else { return Ok(()) };
                 let nonce = Uuid::new_v4().to_string();
-                let mut args = json!({"pid": std::process::id()});
+                let mut body = json!({"cmd": "SET_ACTIVITY", "nonce": nonce, "args": {"pid": std::process::id()}});
                 if !activity.is_null() {
-                    args["activity"] = activity;
+                    body["args"]["activity"] = activity;
                 }
-                let body = json!({"cmd": "SET_ACTIVITY", "nonce": nonce, "args": args});
                 timeout(DEADLINE, pipe.write_all(&frame(1, &body))).await??;
                 pending = Some((nonce, reply));
                 deadline = tokio::time::Instant::now() + DEADLINE;
@@ -153,7 +153,7 @@ async fn serve(
             }
             read = pipe.read_buf(&mut buffer) => {
                 if read? == 0 { return Err(io::ErrorKind::UnexpectedEof.into()) }
-                while let Some((opcode, msg)) = next_frame(&mut buffer)? {
+                while let Some((opcode, mut msg)) = next_frame(&mut buffer)? {
                     match opcode {
                         2 => return Err(io::ErrorKind::ConnectionAborted.into()),
                         3 => timeout(DEADLINE, pipe.write_all(&frame(4, &msg))).await??,
@@ -162,7 +162,7 @@ async fn serve(
                             let result = if msg["evt"] == "ERROR" {
                                 Err("Activity rejected".into())
                             } else {
-                                Ok(msg["data"].clone())
+                                Ok(msg.get_mut("data").map(Value::take).unwrap_or_default())
                             };
                             let _ = reply.send(result);
                         }

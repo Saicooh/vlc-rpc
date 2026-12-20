@@ -1,9 +1,9 @@
 # Testing
 
 `bun run test` runs the unit and feature suites without VLC, Discord or network access.
-`bun run typecheck` also checks both desktop test harnesses.
+`bun run typecheck` also checks the desktop test harness.
 
-On Windows, run `bun run test:rust` for native tests and `bun run test:e2e` for the Tauri desktop flows. Playwright connects to an isolated WebView2 profile through its temporary debugging port. The native test binary accepts test-only window controls on standard input. The production build omits those controls. Run `bun run test:e2e:electron` to compare the same flows on the previous host.
+On Windows, run `bun run test:rust` for native tests and `bun run test:e2e` for the Tauri desktop flows. Playwright connects to an isolated WebView2 profile through its temporary debugging port. The native test binary accepts test-only window controls on standard input. The production build omits those controls.
 
 The scenarios cover the following behavior.
 

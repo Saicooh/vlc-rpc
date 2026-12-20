@@ -8,7 +8,7 @@ const disk = vi.hoisted(() => ({
 	writes: 0,
 }))
 
-vi.mock("electron-conf/main", () => {
+vi.mock("@engine/storage", () => {
 	class FakeConf<T extends Record<string, unknown>> {
 		private store: T
 		constructor(opts: { defaults: T }) {

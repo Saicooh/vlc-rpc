@@ -21,6 +21,8 @@ vi.mock("@main/core/logger", () => ({
 
 vi.mock("@main/core/ipc", () => ({ registerHandler: () => {} }))
 
+vi.mock("@engine/desktop", () => ({ isProcessRunning: async () => false }))
+
 vi.mock("@main/core/config", () => ({
 	configService: {
 		get: (key?: string) => (key === "vlc" ? { ...APP_CONFIG } : {}),
@@ -144,6 +146,7 @@ describe.runIf(process.platform === "win32")("synchronizeConfig", () => {
 		configSetCalls.length = 0
 
 		await handler.synchronizeConfig()
+		expect(await handler.getVlcConfig()).toEqual(APP_CONFIG)
 
 		expect(configSetCalls).toHaveLength(0)
 	})

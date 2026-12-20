@@ -1,16 +1,8 @@
+import { type Activity, Client as RpcClient } from "@engine/rpc"
 import type { Clock } from "@main/core/clock"
 import { configService } from "@main/core/config"
 import { logger } from "@main/core/logger"
 import type { DiscordPresenceData } from "@shared/presence/presence.types"
-
-import {
-	Client as RpcClient,
-	type SetActivity,
-	type SetActivityResponse,
-	StatusDisplayType,
-} from "@xhayper/discord-rpc"
-
-type RegisteredActivity = SetActivityResponse & { assets?: { large_image?: unknown } }
 
 // Discord rejects single-character RPC text; invisible padding preserves the visible title.
 function rpcText(text: string): string {
@@ -155,13 +147,6 @@ export class Client {
 				this.startReconnectTimer()
 			})
 
-			rpc.on("error", (err) => {
-				if (this.rpc !== rpc || revision !== this.closeRevision) return
-				logger.error(`Discord RPC error: ${err}`)
-				this.connected = false
-				this.startReconnectTimer()
-			})
-
 			await rpc.login()
 			if (this.rpc !== rpc || revision !== this.closeRevision) return false
 			this.connected = true
@@ -273,10 +258,10 @@ export class Client {
 		try {
 			const config = configService.get()
 
-			const activity: SetActivity = {
+			const activity: Activity = {
+				type: presenceData.activity_type ?? 0,
 				largeImageKey: presenceData.large_image || config.largeImage,
-				instance: presenceData.instance !== undefined ? presenceData.instance : false,
-				statusDisplayType: StatusDisplayType.DETAILS,
+				instance: presenceData.instance ?? false,
 			}
 
 			// Discord draws this as a line of the activity, not only as hover text, so a
@@ -327,13 +312,7 @@ export class Client {
 				activity.buttons = presenceData.buttons
 			}
 
-			if (presenceData.activity_type !== undefined) {
-				activity.type = presenceData.activity_type
-			} else {
-				activity.type = 0
-			}
-
-			const drawn: RegisteredActivity | undefined = await rpc.user.setActivity(activity)
+			const drawn = await rpc.user.setActivity(activity)
 			if (this.rpc !== rpc) return false
 			const asset = drawn?.assets?.large_image
 			this.largeAsset = typeof asset === "string" ? asset : undefined

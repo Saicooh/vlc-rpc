@@ -1,8 +1,8 @@
 import type { AppConfig } from "@shared/config/app-config"
 import { CONFIG_NAME, DEFAULT_CONFIG } from "@shared/config/defaults"
 
+import { Conf } from "@engine/storage"
 import { logger } from "@main/core/logger"
-import { Conf } from "electron-conf/main"
 import { registerHandler } from "./ipc"
 
 class ConfigService {
@@ -31,16 +31,13 @@ class ConfigService {
 	private registerIpcHandlers(): void {
 		registerHandler("config:get", (key?) => {
 			if (key) {
-				return this.conf.get(key)
+				return this.conf.get(key as keyof AppConfig)
 			}
 			return this.conf.store
 		})
 
 		registerHandler("config:set", (key, value) => {
-			this.conf.set(key, value)
-			// The value stays out of the log: config holds the VLC http password.
-			logger.info(`Config updated: ${key}`)
-			this.notifyChange(key as keyof AppConfig)
+			this.set(key as keyof AppConfig, value as AppConfig[keyof AppConfig])
 			return true
 		})
 	}

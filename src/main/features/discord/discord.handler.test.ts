@@ -47,8 +47,11 @@ vi.mock("@main/core/config", () => ({
 	},
 }))
 
+// The VLC barrel asks the host what is running.
+vi.mock("@engine/desktop", () => ({ isProcessRunning: async () => false }))
+
 // The presence barrel reaches the catalog cache, which opens its own Conf store.
-vi.mock("electron-conf/main", () => ({
+vi.mock("@engine/storage", () => ({
 	Conf: class {
 		get(): Record<string, never> {
 			return {}

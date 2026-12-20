@@ -73,8 +73,8 @@ export type VlcConfigSaveResult = "saved" | "vlc-running" | "process-unknown" | 
 // ─── Invoke Channels (Renderer → Main, request/response) ────────────────────
 
 /**
- * The one place an invoke channel is declared. An entry added here does not compile until
- * the handler in main and the bridge in preload both exist.
+ * The one place an invoke channel is declared, so the engine's handler and the
+ * interface's bridge cannot disagree about its arguments or its answer.
  */
 export interface IpcInvokeChannelMap {
 	"privacy:describe": { request: [status?: VlcStatus]; response: ContentPrivacy | null }
@@ -97,11 +97,8 @@ export interface IpcInvokeChannelMap {
 
 	// ── Discord RPC ─────────────────────────────────────────────────────────
 	"discord:connect": { request: []; response: boolean }
-	"discord:disconnect": { request: []; response: boolean }
 	"discord:status": { request: []; response: boolean }
 	"discord:update": { request: []; response: boolean }
-	"discord:start-loop": { request: []; response: boolean }
-	"discord:stop-loop": { request: []; response: boolean }
 	"discord:reconnect": { request: []; response: boolean }
 	"discord:presence:last": { request: []; response: LastSentPresence }
 
@@ -123,22 +120,6 @@ export interface IpcInvokeChannelMap {
 
 	// ── Metadata ────────────────────────────────────────────────────────────
 	"metadata:clear-cache": {
-		request: []
-		response: { success: boolean; message: string; filesRemoved: number }
-	}
-	"metadata:get-stats": {
-		request: []
-		response: {
-			success: boolean
-			stats: {
-				totalFiles: number
-				expiredFiles: number
-				cacheSizeKB: number
-				cacheSizeBytes: number
-			}
-		}
-	}
-	"metadata:cleanup-expired": {
 		request: []
 		response: { success: boolean; message: string; filesRemoved: number }
 	}
@@ -178,7 +159,6 @@ export interface IpcInvokeChannelMap {
 	"window:set-draft": { request: [dirty: boolean]; response: undefined }
 
 	// ── System ──────────────────────────────────────────────────────────────
-	"system:platform": { request: []; response: string }
 	"app:set-start-with-system": { request: [enabled: boolean]; response: boolean }
 }
 

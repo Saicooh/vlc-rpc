@@ -1,12 +1,10 @@
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
-import * as os from "node:os"
 import * as path from "node:path"
 import { configService } from "@main/core/config"
 import { registerHandler } from "@main/core/ipc"
 import { logger } from "@main/core/logger"
 import type { VlcConfig } from "@shared/config/app-config"
-import { VLC_CONFIG_PATHS } from "@shared/config/defaults"
 import type { VlcConfigSaveResult } from "@shared/ipc/channels"
 
 import { parseVlcConfig } from "./vlc-config.mapper"
@@ -15,7 +13,7 @@ import { isVlcRunning } from "./vlc-process"
 import type { Client } from "./vlc.client"
 
 export class VlcConfigHandler {
-	private vlcConfigPath: string | null = null
+	private readonly vlcConfigPath = path.join(process.env.APPDATA ?? "", "vlc", "vlcrc")
 
 	/**
 	 * Resolves once the startup synchronization the constructor kicks off has
@@ -27,28 +25,9 @@ export class VlcConfigHandler {
 		private readonly vlc: Client,
 		private readonly processCheck = isVlcRunning,
 	) {
-		this.determineVlcConfigPath()
+		logger.info(`VLC config path: ${this.vlcConfigPath}`)
 		this.registerHandlers()
 		this.ready = this.synchronizeConfig()
-	}
-
-	private determineVlcConfigPath(): void {
-		const platform = process.platform
-		let configPath: string
-
-		if (platform === "win32") {
-			configPath = VLC_CONFIG_PATHS.win32.replace("%APPDATA%", process.env.APPDATA || "")
-		} else if (platform === "darwin") {
-			configPath = VLC_CONFIG_PATHS.darwin.replace("~", os.homedir())
-		} else if (platform === "linux") {
-			configPath = VLC_CONFIG_PATHS.linux.replace("~", os.homedir())
-		} else {
-			logger.error(`Unsupported operating system: ${platform}`)
-			return
-		}
-
-		this.vlcConfigPath = path.normalize(configPath)
-		logger.info(`VLC config path: ${this.vlcConfigPath}`)
 	}
 
 	private registerHandlers(): void {
@@ -68,11 +47,6 @@ export class VlcConfigHandler {
 	 * the app's belief to itself and reports sync on a file that does not exist.
 	 */
 	private async readVlcConfigFile(): Promise<VlcConfigRead> {
-		if (!this.vlcConfigPath) {
-			logger.error("VLC config path not determined")
-			return { found: false, reason: "unresolved-path" }
-		}
-
 		try {
 			await fs.access(this.vlcConfigPath)
 		} catch {
@@ -104,29 +78,27 @@ export class VlcConfigHandler {
 		}
 	}
 
-	/**
-	 * Falls back to the app's own stored config when vlcrc cannot be read. A
-	 * caller that has to tell a real read from that fallback uses
-	 * `readVlcConfigFile` instead, as `synchronizeConfig` does.
-	 */
 	public async getVlcConfig(): Promise<VlcConfig> {
 		const result = await this.readVlcConfigFile()
-		if (!result.found) {
-			return configService.get("vlc")
-		}
-
-		configService.set("vlc", result.config)
-		this.vlc.updateConnectionInfo()
+		if (!result.found) return configService.get("vlc")
+		this.applyConfig(result.config)
 		return result.config
+	}
+
+	private applyConfig(config: VlcConfig): void {
+		const current = configService.get("vlc")
+		if (
+			config.httpPort === current.httpPort &&
+			config.httpPassword === current.httpPassword &&
+			config.httpEnabled === current.httpEnabled
+		)
+			return
+		configService.set("vlc", config)
+		this.vlc.updateConnectionInfo()
 	}
 
 	/** Writes the HTTP interface settings into vlcrc, keeping the rest of the file. */
 	public async setupVlcConfig(config: VlcConfig): Promise<VlcConfigSaveResult> {
-		if (!this.vlcConfigPath) {
-			logger.error("VLC config path not determined")
-			return "failed"
-		}
-
 		const running = await this.processCheck()
 		if (running === true) return "vlc-running"
 		if (running === null) return "process-unknown"
@@ -295,7 +267,7 @@ export class VlcConfigHandler {
 				await this.writeConfigFile(configContent.join("\n"), content !== null)
 			}
 
-			configService.set("vlc", config)
+			this.applyConfig(config)
 
 			// The password stays out of the log: config carries the VLC http
 			// password, and only whether one is set is worth knowing here.
@@ -337,15 +309,7 @@ export class VlcConfigHandler {
 		return result
 	}
 
-	/**
-	 * Reconcile the app's stored config with what vlcrc actually says, so a change
-	 * made outside the app is picked up. It reads the file directly rather than
-	 * through `getVlcConfig`, so a missing or unreadable vlcrc is reported instead
-	 * of the app comparing its stored config to itself and calling that in sync.
-	 */
 	public async synchronizeConfig(): Promise<void> {
-		logger.info("Synchronizing VLC configuration at startup")
-
 		const result = await this.readVlcConfigFile()
 
 		if (!result.found) {
@@ -353,24 +317,6 @@ export class VlcConfigHandler {
 			return
 		}
 
-		const appConfig = configService.get("vlc")
-		const isDifferent =
-			result.config.httpPort !== appConfig.httpPort ||
-			result.config.httpPassword !== appConfig.httpPassword ||
-			result.config.httpEnabled !== appConfig.httpEnabled
-
-		if (!isDifferent) {
-			logger.info("VLC configuration is already in sync")
-			return
-		}
-
-		logger.info("VLC configuration has changed, updating app configuration", {
-			port: result.config.httpPort,
-			enabled: result.config.httpEnabled,
-			hasPassword: !!result.config.httpPassword,
-		})
-
-		configService.set("vlc", result.config)
-		this.vlc.updateConnectionInfo()
+		this.applyConfig(result.config)
 	}
 }

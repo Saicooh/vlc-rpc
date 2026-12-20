@@ -1,10 +1,9 @@
 use crate::Outcome;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, BufWriter, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -55,7 +54,12 @@ fn read_store(path: &Path) -> io::Result<Value> {
 
 fn write_store(path: &Path, body: &Value) -> io::Result<()> {
     let mut file = NamedTempFile::new_in(path.parent().unwrap())?;
-    serde_json::to_writer_pretty(&mut file, body)?;
+    // serde_json emits small fragments. Flush them before syncing the temporary file.
+    {
+        let mut writer = BufWriter::with_capacity(64 * 1024, &mut file);
+        serde_json::to_writer_pretty(&mut writer, body)?;
+        writer.flush()?;
+    }
     file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
@@ -129,14 +133,15 @@ impl Profile {
             let _ = fs::rename(&path, self.root.join("desktop.log.1"));
         }
         if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(f, "{} [{level}] {message}", local_time());
+            // One call per line. Formatting into the file writes it in pieces.
+            let _ = f.write_all(format!("{} [{level}] {message}\n", local_time()).as_bytes());
         }
     }
     pub fn call(&self, op: &str, args: &Value) -> Outcome {
         let first = args[0].as_str().unwrap_or_default();
         match op {
             "environment" => Ok(json!({
-             "root":self.root,"installed":self.installed,"tmp":env::temp_dir(),"version":crate::version(),
+             "installed":self.installed,"tmp":env::temp_dir(),"version":crate::version(),
              "argv":env::args().collect::<Vec<_>>(),"dev":cfg!(any(debug_assertions,feature="e2e")),
              "env":{"APPDATA":env::var("APPDATA").ok(),"ProgramFiles":env::var("ProgramFiles").ok(),"ProgramFiles(x86)":env::var("ProgramFiles(x86)").ok(),"FORCE_UPDATE_CHECK":env::var("FORCE_UPDATE_CHECK").ok()},
              "fpcalc":!FPCALC.is_empty()
@@ -195,6 +200,44 @@ fn file_path(uri: &str) -> Result<PathBuf, String> {
     url.to_file_path().map_err(|_| "Invalid local path".into())
 }
 
+fn is_running(wanted: &str) -> io::Result<bool> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        },
+    };
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        let mut found = false;
+        while more && !found {
+            let end = entry.szExeFile.iter().position(|c| *c == 0);
+            let name = &entry.szExeFile[..end.unwrap_or(0)];
+            // The two process names are ASCII. Skip allocations for the rest of the snapshot.
+            found = if wanted.is_ascii() {
+                name.len() == wanted.len()
+                    && name.iter().zip(wanted.bytes()).all(|(&unit, byte)| {
+                        unit <= 0x7f && (unit as u8).eq_ignore_ascii_case(&byte)
+                    })
+            } else {
+                String::from_utf16_lossy(name).eq_ignore_ascii_case(wanted)
+            };
+            more = !found && Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+        Ok(found)
+    }
+}
+
 async fn run(args: &Value) -> io::Result<Value> {
     let path = Path::new(args[0].as_str().unwrap_or_default());
     let name = path
@@ -202,16 +245,10 @@ async fn run(args: &Value) -> io::Result<Value> {
         .and_then(|s| s.to_str())
         .unwrap_or_default();
     if cfg!(feature = "e2e") {
-        return if name == "tasklist.exe" {
-            Ok(json!(""))
-        } else {
-            Err(io::ErrorKind::PermissionDenied.into())
-        };
+        return Err(io::ErrorKind::PermissionDenied.into());
     }
     let temp;
     let executable = match name {
-        "tasklist.exe" => PathBuf::from(env::var_os("SystemRoot").ok_or(io::ErrorKind::NotFound)?)
-            .join("System32/tasklist.exe"),
         "vlc.exe" => path.to_owned(),
         "fpcalc.exe" if !FPCALC.is_empty() => {
             temp = tempfile::tempdir()?;
@@ -244,6 +281,9 @@ async fn perform(op: &str, args: &Value) -> io::Result<Value> {
     let target = args[1].as_str().unwrap_or_default();
     match op {
         "exec" => return run(args).await,
+        // The tests run beside whatever the developer has open.
+        "running" if cfg!(feature = "e2e") => return Ok(json!(false)),
+        "running" => return is_running(args[0].as_str().unwrap_or_default()).map(|r| json!(r)),
         "stat" | "access" => {
             let m = disk::metadata(path).await?;
             let modified = m
@@ -254,8 +294,7 @@ async fn perform(op: &str, args: &Value) -> io::Result<Value> {
                 json!({"file":m.is_file(),"size":m.len(),"mtimeMs":modified.as_secs() as f64 * 1000.0 + f64::from(modified.subsec_nanos())/1e6}),
             );
         }
-        "readText" => return Ok(json!(disk::read_to_string(path).await?)),
-        "readBytes" => return Ok(json!(STANDARD.encode(disk::read(path).await?))),
+        "readText" => return Ok(Value::String(disk::read_to_string(path).await?)),
         "tempDir" => {
             return Ok(json!(tempfile::Builder::new()
                 .prefix("vlc-rpc-episode-")
@@ -289,19 +328,46 @@ async fn perform(op: &str, args: &Value) -> io::Result<Value> {
     }
     Ok(Value::Null)
 }
+fn file_error(e: io::Error) -> String {
+    if e.kind() == io::ErrorKind::NotFound {
+        "ENOENT".into()
+    } else {
+        e.kind().to_string()
+    }
+}
+pub async fn read_bytes(args: &Value) -> Result<Vec<u8>, String> {
+    disk::read(args[0].as_str().unwrap_or_default())
+        .await
+        .map_err(file_error)
+}
 pub async fn call(op: &str, args: &Value) -> Outcome {
-    perform(op, args).await.map_err(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            "ENOENT".into()
-        } else {
-            e.kind().to_string()
-        }
-    })
+    perform(op, args).await.map_err(file_error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saves_a_profile_larger_than_the_write_buffer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("vlc-rpc-config.json");
+        let mut profile = json!({"fileMetadata": {}});
+        for i in 0..2000 {
+            profile["fileMetadata"][format!("c:/music/artist {i}/album/track.mp3")] = json!({
+                "X-COVER-URL": format!("https://example.org/{i}.jpg"),
+                "X-APP-VERSION": "6.0.0",
+                "X-PROCESSED-BY": "VLC-Discord-RPC",
+                "X-EXPIRY-DATE": "2026-12-27T00:00:00.000Z",
+            });
+        }
+        write_store(&path, &profile).unwrap();
+        assert_eq!(
+            fs::read(path).unwrap(),
+            serde_json::to_vec_pretty(&profile).unwrap()
+        );
+    }
+
     #[test]
     fn imports_once_without_touching_source() {
         let base = tempfile::tempdir().unwrap();
@@ -332,6 +398,13 @@ mod tests {
         let error = migrate(base.path()).unwrap_err().to_string();
         assert!(error.contains("overrides.json"), "{error}");
         assert!(!base.path().join("vlc-rpc-tauri").exists());
+    }
+    #[test]
+    fn finds_running_processes_by_name() {
+        let own = env::current_exe().unwrap();
+        let name = own.file_name().unwrap().to_str().unwrap();
+        assert!(is_running(&name.to_uppercase()).unwrap());
+        assert!(!is_running("missing-app.exe").unwrap());
     }
     #[test]
     fn file_urls_preserve_unicode_and_unc_shares() {

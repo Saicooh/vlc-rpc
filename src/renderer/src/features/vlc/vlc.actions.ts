@@ -110,7 +110,7 @@ async function refreshVlcStatus(): Promise<void> {
 			if (!isConnected || !canPoll()) return
 		}
 
-		const status = await window.api.vlc.getStatus(true)
+		const status = await window.api.vlc.getStatus()
 		if (!canPoll()) return
 
 		if (status) {

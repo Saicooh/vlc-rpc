@@ -8,10 +8,10 @@ export default defineConfig({
 	},
 	resolve: {
 		alias: {
+			"@engine": resolve("src/engine"),
 			"@main": resolve("src/main"),
 			"@renderer": resolve("src/renderer/src"),
 			"@shared": resolve("src/shared"),
-			"@resources": resolve("resources"),
 		},
 	},
 })

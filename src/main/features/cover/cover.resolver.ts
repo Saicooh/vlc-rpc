@@ -51,19 +51,15 @@ export class Resolver {
 		if (mediaInfo && !(await this.contentAllowed(mediaInfo))) return { kind: "uploads-disabled" }
 		// Check before cached links too: opting out also stops using previously uploaded local artwork.
 		if (!this.uploadsEnabled()) return { kind: "uploads-disabled" }
-		const media = this.extractMediaData(mediaInfo)
-		if (!media || !mediaInfo) {
-			return { kind: "no-artwork" }
-		}
-
-		const key = coverKey({ media, mediaType: mediaInfo.mediaType })
+		if (!mediaInfo?.media) return { kind: "no-artwork" }
+		const key = coverKey(mediaInfo)
 		if (key === this.lastKey && this.lastOutcome) {
 			return this.lastOutcome
 		}
 
 		const pending = this.inflight.get(key)
 		if (pending) return pending
-		const lookup = this.resolveAndCache(key, media, mediaInfo)
+		const lookup = this.resolveAndCache(key, mediaInfo)
 		this.inflight.set(key, lookup)
 		try {
 			return await lookup
@@ -72,12 +68,8 @@ export class Resolver {
 		}
 	}
 
-	private async resolveAndCache(
-		key: string,
-		media: VlcStatus["media"],
-		status: VlcStatus,
-	): Promise<CoverOutcome> {
-		const outcome = await this.resolve(media, status)
+	private async resolveAndCache(key: string, status: VlcStatus): Promise<CoverOutcome> {
+		const outcome = await this.resolve(status)
 		if (!this.uploadsEnabled() || !(await this.contentAllowed(status))) {
 			return { kind: "uploads-disabled" }
 		}
@@ -93,10 +85,11 @@ export class Resolver {
 		return outcome
 	}
 
-	private async resolve(media: VlcStatus["media"], status: VlcStatus): Promise<CoverOutcome> {
-		// Step 1: Check if media already has an uploaded image URL in its metadata
-		const fileUri = await this.vlc.getCurrentFileUri()
-		if (fileUri && media.artworkUrl) {
+	private async resolve(status: VlcStatus): Promise<CoverOutcome> {
+		const { artworkUrl, sourceUri } = status.media
+		if (!artworkUrl) return { kind: "no-artwork" }
+		const fileUri = sourceUri ?? (await this.vlc.getCurrentFileUri())
+		if (fileUri) {
 			const filePath = this.store.vlcUriToFilePath(fileUri)
 			if (filePath) {
 				const customMetadata = await this.store.readMetadataTags(filePath)
@@ -114,14 +107,9 @@ export class Resolver {
 			}
 		}
 
-		// Step 2: Prioritize local artwork from the file
-		if (media.artworkUrl?.startsWith("file://")) {
-			return await this.publishLocalArtwork(media.artworkUrl, fileUri, status)
+		if (artworkUrl.startsWith("file://")) {
+			return this.publishLocalArtwork(artworkUrl, fileUri, status)
 		}
-
-		// Not the end of the search: the artwork coordinator takes a no-artwork
-		// answer to the catalogs. This feature only ever looks inside the file.
-		logger.info("The file carries no artwork of its own")
 		return { kind: "no-artwork" }
 	}
 
@@ -132,16 +120,8 @@ export class Resolver {
 		status: VlcStatus,
 	): Promise<CoverOutcome> {
 		try {
-			const localPath = artworkUrl.replace("file://", "")
-			const decodedPath = decodeURIComponent(localPath)
-
-			// Handle Windows paths
-			const fixedPath =
-				process.platform === "win32" && decodedPath.startsWith("/")
-					? decodedPath.substring(1)
-					: decodedPath
-
-			const imageBuffer = await fs.readFile(fixedPath)
+			const localPath = decodeURIComponent(artworkUrl.replace("file://", "")).replace(/^\//, "")
+			const imageBuffer = await fs.readFile(localPath)
 			if (!(await this.contentAllowed(status))) return { kind: "uploads-disabled" }
 			const filename = `cover_${Date.now()}.${imageExtension(imageBuffer)}`
 			const uploaded = await this.uploader.uploadImage(imageBuffer, filename, 24 * 7) // 7 days
@@ -168,15 +148,5 @@ export class Resolver {
 		}
 
 		return { kind: "publish-failed" }
-	}
-
-	/** Extract media data from the input */
-	private extractMediaData(mediaInfo: VlcStatus | null): VlcStatus["media"] | null {
-		if (!mediaInfo || typeof mediaInfo !== "object") {
-			logger.info("No valid media info provided for cover art")
-			return null
-		}
-
-		return mediaInfo.media
 	}
 }

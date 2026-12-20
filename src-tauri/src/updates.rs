@@ -15,7 +15,6 @@ struct Release {
     digest: String,
 }
 pub struct Updater {
-    client: Client,
     installed: bool,
     latest: Mutex<Option<Release>>,
     installer: Mutex<Option<TempDir>>,
@@ -51,28 +50,22 @@ fn parse_release(body: &Value, current: &str) -> Result<Option<Release>, String>
     }))
 }
 impl Updater {
-    pub fn new(installed: bool) -> Result<Self, String> {
-        let client = Client::builder()
-            .user_agent("vlc-rpc")
-            .timeout(Duration::from_secs(180))
-            .build()
-            .map_err(|e| e.to_string())?;
-        Ok(Self {
-            client,
+    pub fn new(installed: bool) -> Self {
+        Self {
             installed,
             latest: Mutex::new(None),
             installer: Mutex::new(None),
-        })
+        }
     }
-    pub async fn check(&self) -> Outcome {
+    pub async fn check(&self, client: &Client) -> Outcome {
         if cfg!(feature = "e2e") {
             return Err("Offline".into());
         }
-        let response = self
-            .client
+        let response = client
             .get(format!(
                 "https://api.github.com/repos/{REPO}/releases/latest"
             ))
+            .header(reqwest::header::USER_AGENT, "vlc-rpc")
             .timeout(Duration::from_secs(15))
             .send()
             .await
@@ -87,14 +80,15 @@ impl Updater {
         *self.latest.lock().unwrap() = release;
         Ok(version)
     }
-    pub async fn download(&self, app: &AppHandle) -> Outcome {
+    pub async fn download(&self, app: &AppHandle, client: &Client) -> Outcome {
         if !self.installed {
             return Err("Portable copy".into());
         }
         let release = self.latest.lock().unwrap().clone().ok_or("No release")?;
-        let mut response = self
-            .client
+        let mut response = client
             .get(&release.url)
+            .header(reqwest::header::USER_AGENT, "vlc-rpc")
+            .timeout(Duration::from_secs(180))
             .send()
             .await
             .and_then(|r| r.error_for_status())

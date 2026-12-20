@@ -7,4 +7,4 @@ import type { VlcConfig } from "@shared/config/app-config"
  */
 export type VlcConfigRead =
 	| { found: true; config: VlcConfig }
-	| { found: false; reason: "not-found" | "unresolved-path" | "read-error" }
+	| { found: false; reason: "not-found" | "read-error" }

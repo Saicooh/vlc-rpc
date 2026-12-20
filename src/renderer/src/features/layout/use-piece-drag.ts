@@ -48,7 +48,7 @@ export interface PieceDrag {
 
 /**
  * Pointer events rather than the native drag and drop API: its ghost image and its cursor
- * cannot be styled, and in a frameless Electron window it behaves worse than it looks.
+ * cannot be styled, and in a frameless window it behaves worse than it looks.
  */
 export function usePieceDrag(onDrop: (state: DragState, target: DragTarget) => void): PieceDrag {
 	const [state, setState] = useState<DragState | null>(null)

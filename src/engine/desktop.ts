@@ -1,16 +1,18 @@
-import { handlers, host, sync } from "./host"
+import { host, request, sync } from "./host"
 
-export const is = { dev: host.dev }
-export const app = {
-	getVersion: () => host.version,
-	getAppPath: () => host.root,
-	isPackaged: !host.dev,
-	setLoginItemSettings: ({ openAtLogin }: { openAtLogin: boolean }) => sync("login", openAtLogin),
+export const isDev = host.dev
+export const appVersion = host.version
+/** A build made without the fingerprint binary still runs every other lookup. */
+export const hasFpcalc = host.fpcalc
+
+export function setLoginItem(enabled: boolean): void {
+	sync("login", enabled)
 }
-export const shell = { openExternal: (url: string) => sync("external", url) }
-export const ipcMain = {
-	handle(channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) {
-		if (handlers.has(channel)) throw new Error(`Duplicate IPC handler ${channel}`)
-		handlers.set(channel, (...args) => handler(null, ...args))
-	},
+
+export function openExternal(url: string): void {
+	sync("external", url)
+}
+
+export function isProcessRunning(name: string): Promise<boolean> {
+	return request<boolean>("running", [name])
 }

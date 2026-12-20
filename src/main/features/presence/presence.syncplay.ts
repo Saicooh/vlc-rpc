@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process"
+import { isProcessRunning } from "@engine/desktop"
 import { logger } from "@main/core/logger"
 
 export interface SyncplayStatus {
@@ -17,30 +17,11 @@ export class SyncplayDetector implements SyncplayStatus {
 
 		this.lastCheck = now
 		const previous = this.isRunningValue
-		this.isRunningValue = await this.checkProcess()
+		this.isRunningValue = await isProcessRunning("Syncplay.exe").catch(() => false)
 		if (this.isRunningValue !== previous) {
 			logger.info(`Syncplay ${this.isRunningValue ? "detected" : "no longer detected"}`)
 		}
 
 		return this.isRunningValue
-	}
-
-	private checkProcess(): Promise<boolean> {
-		return new Promise((resolve) => {
-			const windows = process.platform === "win32"
-			const executable = windows ? "tasklist.exe" : "pgrep"
-			const args = windows
-				? ["/FI", "IMAGENAME eq Syncplay.exe", "/FO", "CSV", "/NH"]
-				: ["-xi", "syncplay"]
-
-			execFile(executable, args, { timeout: 3000 }, (error, stdout) => {
-				if (process.platform === "win32") {
-					resolve(!error && /^"Syncplay\.exe",/im.test(stdout))
-					return
-				}
-
-				resolve(!error && stdout.trim().length > 0)
-			})
-		})
 	}
 }

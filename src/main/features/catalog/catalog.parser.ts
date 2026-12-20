@@ -18,7 +18,6 @@ const VIDEO_EXTENSION = /\.(mkv|mp4|avi|wmv|flv|webm|m4v|mov|ts|mpg|mpeg)$/i
 // or codec inside them, leaving fragments such as "(BD" attached to the title.
 const PAREN_RELEASE_METADATA =
 	/\((?:BD|BDRIP|BLU-RAY|BLURAY|WEB(?:-DL|RIP)?|\d{3,4}p|\d{3,4}x\d{3,4}|x26[45]|HEVC|AAC|FLAC)\b[^)]*\)/gi
-const EPISODE_MARKER = /\bS\d{1,2}E\d{1,3}\b/i
 const TRAILING_ABSOLUTE_EPISODE = /\s[-–—]\s*(\d{1,3})\s*$/
 const EPISODE_RELEASE_NOISE =
 	/\b(?:\d{3,4}p|4K|UHD|WEB(?:-DL|RIP)?|WEB|NF|AMZN|CR|BD|BDRIP|BLURAY|BLU-RAY|HEVC|x264|x265|AAC|FLAC|DUAL|DUBBED?|SUBBED?|MULTI|REMUX|HDR|SDR|DD(?:P)?(?:5|7)?(?:[.\s]?1)?)\b.*$/i
@@ -100,7 +99,7 @@ function stripDirectory(filename: string): string {
 
 function extractEpisodeSubtitle(filename: string): string | undefined {
 	const normalized = filename.replace(VIDEO_EXTENSION, "").replace(/[._]/g, " ")
-	const episode = normalized.match(EPISODE_MARKER)
+	const episode = normalized.match(SEASON_EPISODE)
 	if (!episode || episode.index === undefined) return undefined
 
 	let subtitle = normalized.slice(episode.index + episode[0].length)
@@ -120,12 +119,32 @@ function toYear(raw: string | null | undefined): number | undefined {
 	return Number.isFinite(value) ? value : undefined
 }
 
+const PARSED_LIMIT = 32
+const parsedNames = new Map<string, ParsedVideo>()
+
+/**
+ * Every poll asks about the same few names, from several resolvers each time,
+ * and reading one runs hundreds of expressions. The answer depends only on the
+ * name and on whether the duration could be an episode's.
+ */
 export function parse(filename: string, durationSeconds = 0): ParsedVideo {
+	const likelyTvShow = durationSeconds > 0 && durationSeconds < TV_DURATION_LIMIT_SECONDS
+	const key = `${likelyTvShow}|${filename}`
+	let parsed = parsedNames.get(key)
+	if (!parsed) {
+		parsed = parseName(filename, likelyTvShow)
+		const oldest = parsedNames.keys().next().value
+		if (parsedNames.size >= PARSED_LIMIT && oldest !== undefined) parsedNames.delete(oldest)
+		parsedNames.set(key, parsed)
+	}
+	return { ...parsed }
+}
+
+function parseName(filename: string, likelyTvShow: boolean): ParsedVideo {
 	const actualFilename = stripDirectory(filename)
 		.replace(/_+/g, " ")
 		.replace(PAREN_RELEASE_METADATA, " ")
 	const signal = classifySignal(actualFilename)
-	const likelyTvShow = durationSeconds > 0 && durationSeconds < TV_DURATION_LIMIT_SECONDS
 	const treatAsTv =
 		SEASON_EPISODE.test(actualFilename) ||
 		(!readNumberedMovie(actualFilename) &&
@@ -183,7 +202,7 @@ export function parse(filename: string, durationSeconds = 0): ParsedVideo {
 	// The upstream parser can strip all but the first ideograph before
 	// S01E03. Keep the old lookup key for previously saved corrections.
 	const cleaned = cleanTitle(title)
-	const prefix = actualFilename.split(EPISODE_MARKER)[0]?.replace(/[.\s_-]+$/, "") ?? ""
+	const prefix = actualFilename.split(SEASON_EPISODE)[0]?.replace(/[.\s_-]+$/, "") ?? ""
 	const restore =
 		season !== undefined &&
 		/^\p{Script=Han}+$/u.test(prefix) &&

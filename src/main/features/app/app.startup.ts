@@ -1,7 +1,7 @@
+import { isDev, setLoginItem } from "@engine/desktop"
 import { logger } from "@main/core/logger"
-import type { InstallKind } from "@main/features/updates"
 import type { AppConfig } from "@shared/config/app-config"
-import { app } from "electron"
+import type { UpdateInstallKind } from "@shared/updates/update.types"
 
 export const LOGIN_LAUNCH_ARG = "--launch-at-login"
 const LOGIN_ARGUMENTS = [LOGIN_LAUNCH_ARG, "--autostart", "--startup", "--autorun"]
@@ -35,16 +35,16 @@ export class Startup {
 	 * pointing at a file the user is free to move, and an install under a folder
 	 * like C:\PortableApps lost start at login for no reason.
 	 */
-	constructor(private readonly install: InstallKind) {}
+	constructor(private readonly install: UpdateInstallKind) {}
 
 	public canStartAtLogin(): boolean {
-		return this.install.kind === "installed"
+		return this.install === "setup"
 	}
 
 	/** Only an installed copy can be written into the registry. */
 	public setStartAtLogin(enable: boolean): boolean {
 		try {
-			if (!app.isPackaged) {
+			if (isDev) {
 				logger.warn("Not setting start at login in development mode")
 				return false
 			}
@@ -54,11 +54,7 @@ export class Startup {
 				return false
 			}
 
-			app.setLoginItemSettings({
-				openAtLogin: enable,
-				path: process.execPath,
-				args: [LOGIN_LAUNCH_ARG],
-			})
+			setLoginItem(enable)
 			logger.info(`Set start at login: ${enable}`)
 			return true
 		} catch (error) {

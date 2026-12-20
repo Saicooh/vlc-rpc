@@ -1,17 +1,11 @@
 import { SystemClock } from "@main/core/clock"
 import type { UpdateAvailability } from "@shared/updates/update.types"
-import type { BrowserWindow } from "electron"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { InstallKind } from "./updates.install-kind"
 
 const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
 
-const INSTALLED: InstallKind = { kind: "installed" }
-const PORTABLE: InstallKind = { kind: "portable", reason: "portable-launcher" }
-const UNKNOWN: InstallKind = { kind: "unknown", reason: "no-uninstaller" }
-
-const { state, updaterMock, logCalls, electronMock } = vi.hoisted(() => {
+const { state, updaterMock, logCalls, openExternal } = vi.hoisted(() => {
 	const state = {
 		checkBehavior: "available" as "available" | "none" | "fails" | "hangs",
 		availableVersion: "5.0.0",
@@ -24,36 +18,30 @@ const { state, updaterMock, logCalls, electronMock } = vi.hoisted(() => {
 	}
 
 	const autoUpdater = {
-		logger: null as unknown,
-		autoDownload: true,
-		autoInstallOnAppQuit: true,
-		updateConfigPath: "",
-		forceDevUpdateConfig: false,
 		on(event: string, listener: (payload: unknown) => void): void {
 			const list = listeners.get(event) ?? []
 			list.push(listener)
 			listeners.set(event, list)
 		},
 		checkForUpdates: vi.fn(async () => {
-			emit("checking-for-update")
-
 			if (state.checkBehavior === "hangs") {
-				return new Promise(() => {})
+				await new Promise<never>(() => {})
 			}
 			if (state.checkBehavior === "fails") {
-				const error = new Error("net::ERR_INTERNET_DISCONNECTED https://github.com/o/r/latest.yml")
+				const error = new Error(
+					"net::ERR_INTERNET_DISCONNECTED https://api.github.com/repos/o/r/releases/latest",
+				)
 				emit("error", error)
 				throw error
 			}
 			if (state.checkBehavior === "none") {
-				emit("update-not-available", { version: "4.0.2" })
-				return null
+				emit("update-not-available", null)
+				return
 			}
 
-			emit("update-available", { version: state.availableVersion, releaseDate: "2026-09-17" })
-			return { updateInfo: { version: state.availableVersion } }
+			emit("update-available", { version: state.availableVersion })
 		}),
-		downloadUpdate: vi.fn(async () => []),
+		downloadUpdate: vi.fn(async () => {}),
 		quitAndInstall: vi.fn(),
 	}
 
@@ -68,15 +56,9 @@ const { state, updaterMock, logCalls, electronMock } = vi.hoisted(() => {
 				autoUpdater.checkForUpdates.mockClear()
 				autoUpdater.downloadUpdate.mockClear()
 				autoUpdater.quitAndInstall.mockClear()
-				autoUpdater.autoDownload = true
-				autoUpdater.autoInstallOnAppQuit = true
 			},
 		},
-		electronMock: {
-			showMessageBox: vi.fn(),
-			openExternal: vi.fn(async (_url: string) => {}),
-			openPath: vi.fn(async (_path: string) => ""),
-		},
+		openExternal: vi.fn((_url: string) => {}),
 	}
 })
 
@@ -89,81 +71,24 @@ vi.mock("@main/core/logger", () => ({
 	},
 }))
 
-vi.mock("@electron-toolkit/utils", () => ({ is: { dev: false } }))
+vi.mock("@engine/desktop", () => ({ appVersion: "4.0.2", isDev: false, openExternal }))
 
-vi.mock("electron-updater", () => ({ autoUpdater: updaterMock.autoUpdater }))
-
-vi.mock("electron", () => ({
-	app: {
-		getVersion: () => "4.0.2",
-		getPath: () => "C:/users/bob/AppData/Roaming/vlc-rpc",
-	},
-	dialog: {
-		showMessageBox: (...args: unknown[]) => {
-			electronMock.showMessageBox(...args)
-			return Promise.resolve({ response: 0 })
-		},
-	},
-	shell: {
-		openExternal: electronMock.openExternal,
-		openPath: electronMock.openPath,
-	},
-}))
+vi.mock("@engine/updates", () => ({ autoUpdater: updaterMock.autoUpdater }))
 
 import { Updater } from "./app.updater"
 
-type WindowEvent = "show" | "focus"
-
-function makeWindow() {
-	const handlers = new Map<string, Array<() => void>>()
-	let destroyed = false
-
-	const window = {
-		isDestroyed: () => destroyed,
-		on(event: string, handler: () => void) {
-			const list = handlers.get(event) ?? []
-			list.push(handler)
-			handlers.set(event, list)
-			return window
-		},
-		webContents: { send: vi.fn() },
-	}
-
-	return {
-		window: window as unknown as BrowserWindow,
-		sent: window.webContents.send,
-		announced(): UpdateAvailability[] {
-			return window.webContents.send.mock.calls
-				.filter(([channel]) => channel === "update:availability")
-				.map(([, payload]) => payload as UpdateAvailability)
-		},
-		emit(event: WindowEvent): void {
-			for (const handler of handlers.get(event) ?? []) handler()
-		},
-		/** The user closed the window. The updater keeps running in the tray. */
-		close(): void {
-			destroyed = true
-		},
-	}
-}
-
 function makeUpdater(options: { portable?: boolean } = {}) {
-	// Start from the wrong value so the assertions on it mean something.
-	updaterMock.autoUpdater.autoInstallOnAppQuit = options.portable === true
+	const announced: UpdateAvailability[] = []
+	const updater = new Updater(new SystemClock(), options.portable ? "portable" : "setup")
+	updater.bindNotifications((value) => announced.push(value))
 
-	const fakeWindow = makeWindow()
-	const updater = new Updater(new SystemClock(), options.portable === true ? PORTABLE : INSTALLED)
-	updater.setMainWindow(fakeWindow.window)
-
-	return { updater, ...fakeWindow }
+	return { updater, announced }
 }
 
 beforeEach(() => {
 	vi.useFakeTimers()
 	updaterMock.reset()
-	electronMock.showMessageBox.mockClear()
-	electronMock.openExternal.mockClear()
-	electronMock.openPath.mockClear()
+	openExternal.mockClear()
 	logCalls.length = 0
 	state.checkBehavior = "available"
 	state.availableVersion = "5.0.0"
@@ -221,19 +146,19 @@ describe("A long running install noticing a release", () => {
 	})
 
 	it("checks when the window is opened, but not on every open", async () => {
-		const { updater, emit } = makeUpdater()
+		const { updater } = makeUpdater()
 		state.checkBehavior = "none"
 
 		updater.start()
 		await vi.advanceTimersByTimeAsync(3000)
 		expect(checks()).toBe(1)
 
-		emit("show")
+		updater.checkOnOpenedWindow()
 		await vi.advanceTimersByTimeAsync(0)
 		expect(checks()).toBe(1)
 
 		await vi.advanceTimersByTimeAsync(31 * MINUTE_MS)
-		emit("show")
+		updater.checkOnOpenedWindow()
 		await vi.advanceTimersByTimeAsync(0)
 		expect(checks()).toBe(2)
 
@@ -308,7 +233,6 @@ describe("GitHub being unreachable", () => {
 		expect(answer).toEqual({ kind: "failed" })
 		expect(JSON.stringify(answer)).not.toContain("github.com")
 		expect(JSON.stringify(answer)).not.toContain("net::ERR")
-		expect(electronMock.showMessageBox).not.toHaveBeenCalled()
 	})
 
 	it("answers the same user that the release is there, or that nothing is", async () => {
@@ -346,34 +270,7 @@ describe("Announcing a release", () => {
 		await vi.advanceTimersByTimeAsync(6 * HOUR_MS)
 		await vi.advanceTimersByTimeAsync(6 * HOUR_MS)
 
-		expect(announced()).toEqual([{ kind: "available", version: "5.0.0" }])
-
-		updater.stop()
-	})
-
-	it("interrupts nobody: a release in front of a live window opens no dialog", async () => {
-		// A window is attached and alive, so every dialog the updater could raise is
-		// reachable. The release is state the renderer comes and asks for instead.
-		const { updater } = makeUpdater()
-
-		updater.start()
-		await vi.advanceTimersByTimeAsync(3000)
-
-		expect(electronMock.showMessageBox).not.toHaveBeenCalled()
-		expect(updater.getCurrentUpdate()).toEqual({ kind: "available", version: "5.0.0" })
-
-		updater.stop()
-	})
-
-	it("keeps the release while the window is closed, with nowhere to push it", async () => {
-		const { updater, close, announced } = makeUpdater()
-		close()
-
-		updater.start()
-		await vi.advanceTimersByTimeAsync(3000)
-
-		expect(announced()).toEqual([])
-		expect(updater.getCurrentUpdate()).toEqual({ kind: "available", version: "5.0.0" })
+		expect(announced).toEqual([{ kind: "available", version: "5.0.0" }])
 
 		updater.stop()
 	})
@@ -399,7 +296,6 @@ describe("Announcing a release", () => {
 		updater.start()
 		await vi.advanceTimersByTimeAsync(3000)
 
-		expect(updaterMock.autoUpdater.autoDownload).toBe(false)
 		expect(updaterMock.autoUpdater.downloadUpdate).not.toHaveBeenCalled()
 
 		updater.stop()
@@ -411,7 +307,6 @@ describe("An installed copy taking the update", () => {
 		const { updater, announced } = makeUpdater()
 
 		expect(updater.getInstallationType()).toBe("setup")
-		expect(updaterMock.autoUpdater.autoInstallOnAppQuit).toBe(true)
 
 		updater.start()
 		await vi.advanceTimersByTimeAsync(3000)
@@ -421,7 +316,7 @@ describe("An installed copy taking the update", () => {
 		updaterMock.emit("update-downloaded", { version: "5.0.0" })
 		await vi.advanceTimersByTimeAsync(10)
 
-		expect(announced()).toEqual([
+		expect(announced).toEqual([
 			{ kind: "available", version: "5.0.0" },
 			{ kind: "downloading", version: "5.0.0", percent: 42 },
 			{ kind: "ready", version: "5.0.0" },
@@ -454,7 +349,6 @@ describe("A portable copy", () => {
 		const { updater } = makeUpdater({ portable: true })
 
 		expect(updater.getInstallationType()).toBe("portable")
-		expect(updaterMock.autoUpdater.autoInstallOnAppQuit).toBe(false)
 
 		updater.start()
 		await vi.advanceTimersByTimeAsync(3000)
@@ -472,10 +366,8 @@ describe("A portable copy", () => {
 		await vi.advanceTimersByTimeAsync(0)
 
 		expect(updaterMock.autoUpdater.downloadUpdate).not.toHaveBeenCalled()
-		expect(electronMock.openExternal).toHaveBeenCalledTimes(1)
-		expect(String(electronMock.openExternal.mock.calls[0]?.[0])).toContain(
-			"github.com/Saicooh/vlc-rpc/releases",
-		)
+		expect(openExternal).toHaveBeenCalledTimes(1)
+		expect(String(openExternal.mock.calls[0]?.[0])).toContain("github.com/Saicooh/vlc-rpc/releases")
 	})
 
 	it("refuses to install over itself", async () => {
@@ -485,22 +377,6 @@ describe("A portable copy", () => {
 		await vi.advanceTimersByTimeAsync(0)
 
 		expect(updaterMock.autoUpdater.quitAndInstall).not.toHaveBeenCalled()
-		expect(electronMock.openExternal).toHaveBeenCalledTimes(1)
-	})
-})
-
-describe("An unidentified copy", () => {
-	it("does not run an installer over an unknown installation", async () => {
-		const updater = new Updater(new SystemClock(), UNKNOWN)
-		expect(updater.getInstallationType()).toBe("unknown")
-		expect(updaterMock.autoUpdater.autoInstallOnAppQuit).toBe(false)
-
-		updater.downloadUpdate()
-		updater.installNow()
-		await vi.advanceTimersByTimeAsync(0)
-
-		expect(updaterMock.autoUpdater.downloadUpdate).not.toHaveBeenCalled()
-		expect(updaterMock.autoUpdater.quitAndInstall).not.toHaveBeenCalled()
-		expect(electronMock.openExternal).toHaveBeenCalledTimes(2)
+		expect(openExternal).toHaveBeenCalledTimes(1)
 	})
 })

@@ -2,38 +2,29 @@
 	"version": "0.2.0",
 	"configurations": [
 		{
-			"name": "Debug Main Process",
+			"name": "Run the app",
 			"type": "node",
 			"request": "launch",
-			"cwd": "${workspaceRoot}",
-			"runtimeExecutable": "${workspaceRoot}/node_modules/.bin/electron-vite",
-			"windows": {
-				"runtimeExecutable": "${workspaceRoot}/node_modules/.bin/electron-vite.cmd"
-			},
-			"runtimeArgs": ["--sourcemap"],
+			"cwd": "${workspaceFolder}",
+			"runtimeExecutable": "bun",
+			"runtimeArgs": ["run", "dev"],
 			"env": {
-				"REMOTE_DEBUGGING_PORT": "9222"
+				"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9222"
 			}
 		},
 		{
-			"name": "Debug Renderer Process",
+			"name": "Debug the interface",
 			"port": 9222,
 			"request": "attach",
 			"type": "chrome",
 			"webRoot": "${workspaceFolder}/src/renderer",
-			"timeout": 60000,
-			"presentation": {
-				"hidden": true
-			}
+			"timeout": 60000
 		}
 	],
 	"compounds": [
 		{
 			"name": "Debug All",
-			"configurations": ["Debug Main Process", "Debug Renderer Process"],
-			"presentation": {
-				"order": 1
-			}
+			"configurations": ["Run the app", "Debug the interface"]
 		}
 	]
 }

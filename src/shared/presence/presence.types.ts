@@ -10,9 +10,6 @@ export interface DiscordPresenceData {
 	small_text?: string
 	party_id?: string
 	party_size?: [number, number]
-	join?: string
-	spectate?: string
-	match?: string
 	buttons?: Array<{ label: string; url: string }>
 	instance?: boolean
 	activity_type?: ActivityType

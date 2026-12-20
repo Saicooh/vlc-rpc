@@ -14,8 +14,8 @@ import { Service as PrivacyService } from "@main/features/privacy/privacy.servic
 import * as Vlc from "@main/features/vlc"
 import type { VlcStatus } from "@shared/vlc/vlc.types"
 
-// Both desktop hosts use this composition root. Keep resolvers, cache keys,
-// privacy guards and the publication queue in one place.
+// Composition root: resolvers, cache keys, privacy guards and the publication
+// queue are wired here and nowhere else.
 export function createServices(version: string, acoustIdKey: string) {
 	// Services with no dependency on another feature
 	const systemClock = new SystemClock()

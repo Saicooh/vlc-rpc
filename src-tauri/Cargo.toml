@@ -1,11 +1,13 @@
 [package]
 name = "vlc-rpc"
-version = "5.3.1"
+# package.json carries the version; build.rs and tauri.conf.json read it there.
+version = "0.0.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Discord Rich Presence for VLC on Windows"
 
 [build-dependencies]
+rquickjs = "0.15"
 serde_json = "1"
 tauri-build = { version = "2", features = [] }
 
@@ -14,8 +16,13 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
-rquickjs = "0.15"
+rquickjs = { version = "0.15", features = ["array-buffer"] }
 tokio = { version = "1", features = ["process", "io-util", "net", "time", "sync", "macros", "fs"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+tower-service = "0.3"
+percent-encoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "multipart", "json", "gzip"] }
 base64 = "0.22"
 sha1 = "0.10"
@@ -27,6 +34,9 @@ semver = "1"
 tempfile = "3"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
     "Win32_System_SystemInformation",
     "Win32_UI_WindowsAndMessaging",
 ] }
@@ -43,6 +53,10 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The interpreter runs every time VLC is polled.
+[profile.release.package.rquickjs-sys]
+opt-level = 2
 
 [profile.measurement]
 inherits = "release"

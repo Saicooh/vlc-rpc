@@ -123,16 +123,3 @@ export function formatDuration(seconds: number | null): string | null {
 	}
 	return `${minutes}:${rest.toString().padStart(2, "0")}`
 }
-
-export function formatEpisode(season: number | null, episode: number | null): string | null {
-	if (season !== null && episode !== null) {
-		return `Season ${season}, episode ${episode}`
-	}
-	if (season !== null) {
-		return `Season ${season}`
-	}
-	if (episode !== null) {
-		return `Episode ${episode}`
-	}
-	return null
-}

@@ -6,14 +6,13 @@
  * an offscreen page and written out as 24 bit BI_RGB. The BMPs are committed:
  * packaging must not depend on this script having been run.
  *
- * Run with `bun run generate:installer-art`, which runs it under Electron for
- * nativeImage.
+ * Run with `bun run generate:installer-art`, which draws it in the Edge or the
+ * Chrome already installed.
  */
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { BrowserWindow, app, nativeImage } from "electron"
+import { chromium } from "@playwright/test"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 
@@ -27,11 +26,6 @@ const HEADER_BACKGROUND = "#ffffff"
 
 /** Composing above the target size and downsampling is what antialiases the text. */
 const SUPERSAMPLE = 3
-
-// Forcing the scale factor instead of sizing the window up keeps the output
-// identical on a scaled display, where the window would be measured in the
-// screen's units and clipped to fit it.
-app.commandLine.appendSwitch("force-device-scale-factor", String(SUPERSAMPLE))
 
 const OUTPUTS = [
 	{ file: "installerSidebar.bmp", width: 164, height: 314, page: sidebar },
@@ -120,7 +114,7 @@ function header(width, height, font, cone) {
 }
 
 /** 24 bit BI_RGB, rows bottom up and padded to a multiple of four, as NSIS expects. */
-function encodeBmp(bgra, width, height) {
+function encodeBmp(rgba, width, height) {
 	const stride = (width * 3 + 3) & ~3
 	const pixels = stride * height
 	const bmp = Buffer.alloc(54 + pixels)
@@ -139,80 +133,67 @@ function encodeBmp(bgra, width, height) {
 		let out = 54 + (height - 1 - y) * stride
 		let src = y * width * 4
 		for (let x = 0; x < width; x++) {
-			bmp[out++] = bgra[src]
-			bmp[out++] = bgra[src + 1]
-			bmp[out++] = bgra[src + 2]
+			bmp[out++] = rgba[src + 2]
+			bmp[out++] = rgba[src + 1]
+			bmp[out++] = rgba[src]
 			src += 4
 		}
 	}
 	return bmp
 }
 
-async function paint(html, width, height) {
-	const work = await mkdtemp(join(tmpdir(), "installer-art-"))
-	const page = join(work, "page.html")
-	await writeFile(page, html, "utf8")
-
-	const win = new BrowserWindow({
-		width,
-		height,
-		useContentSize: true,
-		frame: false,
-		show: false,
-		webPreferences: { offscreen: true },
+async function paint(browser, html, width, height) {
+	const page = await browser.newPage({
+		viewport: { width, height },
+		deviceScaleFactor: SUPERSAMPLE,
 	})
-
 	try {
-		await win.loadFile(page)
+		await page.setContent(html)
 		// Capturing before the web font lands catches the page mid swap, with the
 		// text laid out and invisible. Two frames after it settles, it is drawn.
-		await win.webContents.executeJavaScript(`Promise.all([
-			document.fonts.ready,
-			...[...document.images].map((image) => image.decode()),
-		]).then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))`)
-
-		return await win.webContents.capturePage()
+		await page.evaluate(async () => {
+			await Promise.all([
+				document.fonts.ready,
+				...[...document.images].map((image) => image.decode()),
+			])
+			await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+		})
+		const large = await page.screenshot({ type: "png" })
+		return await page.evaluate(
+			async ([png, w, h]) => {
+				const image = new Image()
+				image.src = `data:image/png;base64,${png}`
+				await image.decode()
+				const canvas = new OffscreenCanvas(w, h)
+				const context = canvas.getContext("2d")
+				context.imageSmoothingQuality = "high"
+				context.drawImage(image, 0, 0, w, h)
+				return [...context.getImageData(0, 0, w, h).data]
+			},
+			[large.toString("base64"), width, height],
+		)
 	} finally {
-		win.destroy()
-		await rm(work, { recursive: true, force: true })
+		await page.close()
 	}
 }
 
-async function main() {
-	const font = await readFile(
-		join(ROOT, "node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"),
-	)
-	// The 256 source downsamples; the 128 would be upscaled at three times size.
-	const icon = await readFile(join(ROOT, "resources/icons/256x256.png"))
-	const cone = `data:image/png;base64,${icon.toString("base64")}`
-	const encodedFont = font.toString("base64")
+const font = await readFile(
+	join(ROOT, "node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"),
+)
+// The 256 source downsamples; the 128 would be upscaled at three times size.
+const icon = await readFile(join(ROOT, "resources/icons/256x256.png"))
+const cone = `data:image/png;base64,${icon.toString("base64")}`
 
+const browser = await chromium
+	.launch({ channel: "msedge" })
+	.catch(() => chromium.launch({ channel: "chrome" }))
+try {
 	for (const { file, width, height, page } of OUTPUTS) {
-		const frame = await paint(page(width, height, encodedFont, cone), width, height)
-
-		// Round tripping through PNG drops the capture's scale factor, without which
-		// resize would read the target as screen units and hand back a larger bitmap.
-		const flat = nativeImage.createFromBuffer(frame.toPNG())
-		const bgra = flat.resize({ width, height, quality: "best" }).getBitmap()
-		if (bgra.length !== width * height * 4) {
-			throw new Error(`${file}: captured ${bgra.length} bytes for a ${width}x${height} frame`)
-		}
-
-		const out = join(ROOT, "build", file)
-		await writeFile(out, encodeBmp(bgra, width, height))
+		const html = page(width, height, font.toString("base64"), cone)
+		const pixels = await paint(browser, html, width, height)
+		await writeFile(join(ROOT, "build", file), encodeBmp(pixels, width, height))
 		console.log(`installer art: wrote build/${file} (${width}x${height})`)
 	}
+} finally {
+	await browser.close()
 }
-
-// Destroying the first window would otherwise quit the app, mid render, with the
-// default window-all-closed handler.
-app.on("window-all-closed", () => {})
-
-app.whenReady().then(() =>
-	main()
-		.catch((error) => {
-			console.error(error.message)
-			process.exitCode = 1
-		})
-		.finally(() => app.quit()),
-)

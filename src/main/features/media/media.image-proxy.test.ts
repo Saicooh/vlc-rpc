@@ -12,6 +12,35 @@ afterEach(() => {
 })
 
 describe("ImageProxy cache", () => {
+	it("uses the native Base64 body without reading it a second time", async () => {
+		const read = vi.fn()
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: true,
+				headers: new Headers(),
+				base64: "AP8=",
+				body: { getReader: read },
+			})),
+		)
+		expect(await new ImageProxy().getImageAsDataUrl("https://example.test/cover.PNG?v=1")).toBe(
+			"data:image/png;base64,AP8=",
+		)
+		expect(read).not.toHaveBeenCalled()
+	})
+
+	it("rejects oversized native images even without a length header", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: true,
+				headers: new Headers(),
+				base64: "AAAA".repeat(Math.ceil((8 * 1024 * 1024) / 3)),
+			})),
+		)
+		expect(await new ImageProxy().getImageAsDataUrl("https://example.test/huge.png")).toBeNull()
+	})
+
 	it("shares a pending download and retries after a shared failure", async () => {
 		let finish!: (response: Response) => void
 		const fetchImage = vi

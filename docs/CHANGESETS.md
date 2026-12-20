@@ -42,12 +42,12 @@ Fixed stuff
 Two workflows, and neither one publishes by itself.
 
 `ci.yml` runs on every push and pull request to `main`: `lint:check`, both typechecks, the suite and
-a Windows build and the Electron flow tests. It does not check whether a changeset exists, so that
+a Windows build and the desktop flow tests. It does not check whether a changeset exists, so that
 part is on the author.
 
 `release.yml` runs only when a maintainer dispatches it by hand from `main` in the Actions tab.
 It checks lint, types and unit tests, applies the pending changesets, refuses an existing release
-tag, then runs the Electron flow tests and builds the Windows binaries. Only a successful build
+tag, then runs the desktop flow tests and builds the Windows binaries. Only a successful build
 gets its version commit and tag pushed together. Concurrent releases are queued, and tags are
 never overwritten.
 

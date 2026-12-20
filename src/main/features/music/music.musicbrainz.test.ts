@@ -6,9 +6,7 @@ vi.mock("@main/core/logger", () => ({
 	logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
 }))
 
-vi.mock("electron", () => ({
-	app: { getVersion: () => "4.1.0" },
-}))
+vi.mock("@engine/desktop", () => ({ appVersion: "4.1.0" }))
 
 import { MusicBrainzProvider } from "./music.musicbrainz"
 import type { TrackQuery } from "./music.types"

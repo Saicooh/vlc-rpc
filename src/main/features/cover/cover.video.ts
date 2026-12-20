@@ -1,3 +1,4 @@
+import { isHttpUrl } from "@main/core/image"
 import { logger } from "@main/core/logger"
 import type { AniListProvider } from "@main/features/catalog"
 import { parse } from "@main/features/catalog/catalog.parser"
@@ -45,16 +46,6 @@ interface WikipediaReply {
 
 function emptyResult(): VideoCoverResult {
 	return { imageUrl: null, sourceUrl: null, sourceName: null, canonicalTitle: null }
-}
-
-function usableImageUrl(value: string | null | undefined): value is string {
-	if (!value) return false
-	try {
-		const { protocol } = new URL(value)
-		return protocol === "http:" || protocol === "https:"
-	} catch {
-		return false
-	}
 }
 
 function anilistSearchTitles(parsed: ParsedVideo): string[] {
@@ -120,10 +111,8 @@ export class VideoResolver {
 		if (parsed.season !== undefined || parsed.episode !== undefined) {
 			const tvMazeShow = await this.fetchTvMazeShow(parsed.title)
 			if (tvMazeShow) {
-				const imageUrl = [tvMazeShow.image?.original, tvMazeShow.image?.medium].find(
-					(value): value is string => usableImageUrl(value),
-				)
-				const sourceUrl = usableImageUrl(tvMazeShow.url) ? tvMazeShow.url : null
+				const imageUrl = [tvMazeShow.image?.original, tvMazeShow.image?.medium].find(isHttpUrl)
+				const sourceUrl = isHttpUrl(tvMazeShow.url) ? tvMazeShow.url : null
 				const result: VideoCoverResult = {
 					imageUrl: imageUrl ?? null,
 					sourceUrl,
@@ -219,7 +208,7 @@ export class VideoResolver {
 				const image = page?.thumbnail?.source
 				if (
 					image &&
-					usableImageUrl(image) &&
+					isHttpUrl(image) &&
 					(page?.thumbnail?.width ?? 0) >= 100 &&
 					(page?.thumbnail?.height ?? 0) >= 100
 				) {

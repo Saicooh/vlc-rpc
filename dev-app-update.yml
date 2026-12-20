@@ -1,4 +1,0 @@
-provider: github
-owner: Saicooh
-repo: vlc-rpc
-updaterCacheDirName: vlc-rpc-updater

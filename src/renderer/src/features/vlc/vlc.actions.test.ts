@@ -52,7 +52,7 @@ describe("VLC status polling", () => {
 		finish()
 		vi.mocked(refreshMediaInfo).mockReset()
 	})
-	it("pauses in the tray even when Electron reports the document as visible", async () => {
+	it("pauses in the tray even when the document still counts as visible", async () => {
 		let visibility: DocumentVisibilityState = "visible"
 		const documentMock = new EventTarget()
 		Object.defineProperty(documentMock, "visibilityState", { get: () => visibility })

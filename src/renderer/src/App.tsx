@@ -22,7 +22,6 @@ function App(): JSX.Element {
 	const firstRun = useStore(isFirstRun)
 	const config = useStore(configStore)
 	const t = useT()
-	const [platform, setPlatform] = useState("win32")
 	const [scrolled, setScrolled] = useState(false)
 	const [loaderVisible, setLoaderVisible] = useState(false)
 
@@ -30,15 +29,6 @@ function App(): JSX.Element {
 	useEffect(() => {
 		document.documentElement.lang = config?.interfaceLanguage === "es" ? "es" : "en"
 	}, [config?.interfaceLanguage])
-
-	useEffect(() => {
-		window.api.app
-			.getPlatform()
-			.then(setPlatform)
-			.catch((error) => {
-				console.error("Failed to read the platform", error)
-			})
-	}, [])
 
 	// The spinner loops, and it should not run while nobody is looking.
 	useEffect(() => {
@@ -92,12 +82,10 @@ function App(): JSX.Element {
 		return <FirstRunPage />
 	}
 
-	const isMac = platform === "darwin"
-
 	return (
 		<Router hook={useHashLocation}>
 			<div className="grid h-dvh grid-rows-[48px_1fr] bg-canvas text-body">
-				<Titlebar isMac={isMac} scrolled={scrolled} />
+				<Titlebar scrolled={scrolled} />
 
 				<main
 					onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}

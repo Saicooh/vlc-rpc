@@ -41,8 +41,6 @@ export async function tryReconnect(): Promise<void> {
 		if (reconnected) {
 			discordStatusStore.set("connected")
 			logger.info("Successfully reconnected to Discord")
-
-			await startDiscordUpdateLoop()
 		} else {
 			logger.warn("Failed to reconnect to Discord")
 		}
@@ -72,31 +70,9 @@ async function connectToDiscord(): Promise<boolean> {
 	}
 }
 
-async function startDiscordUpdateLoop(): Promise<boolean> {
-	try {
-		const success = await window.api.discord.startUpdateLoop()
-
-		if (success) {
-			logger.info("Discord presence update loop started")
-		}
-
-		return success
-	} catch (error) {
-		logger.error(`Error starting Discord update loop: ${error}`)
-		return false
-	}
-}
-
+// The engine owns the update loop for the entire lifetime of the app.
 export async function initializeDiscordStore(): Promise<void> {
-	const isConnected = await checkDiscordStatus()
-
-	if (isConnected) {
-		try {
-			await startDiscordUpdateLoop()
-		} catch (error) {
-			logger.error(`Error initializing Discord update loop: ${error}`)
-		}
-	} else {
+	if (!(await checkDiscordStatus())) {
 		logger.info("Discord not connected on app start, attempting connection")
 		await connectToDiscord()
 	}

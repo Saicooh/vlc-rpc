@@ -1,5 +1,5 @@
+import { appVersion } from "@engine/desktop"
 import { logger } from "@main/core/logger"
-import { app } from "electron"
 import type { CandidateRelease, MusicProvider, RecordingCandidate, TrackQuery } from "./music.types"
 
 const ENDPOINT = "https://musicbrainz.org/ws/2/recording"
@@ -111,7 +111,7 @@ export class MusicBrainzProvider implements MusicProvider {
 	}
 
 	private userAgent(): string {
-		return `vlc-rpc/${app.getVersion()} ( ${CONTACT_URL} )`
+		return `vlc-rpc/${appVersion} ( ${CONTACT_URL} )`
 	}
 
 	private throttle(): Promise<void> {

@@ -13,11 +13,10 @@ const windowControl = cn(
 )
 
 interface TitlebarProps {
-	isMac: boolean
 	scrolled: boolean
 }
 
-export function Titlebar({ isMac, scrolled }: TitlebarProps): JSX.Element {
+export function Titlebar({ scrolled }: TitlebarProps): JSX.Element {
 	const t = useT()
 	const [isMaximized, setIsMaximized] = useState(false)
 
@@ -58,7 +57,6 @@ export function Titlebar({ isMac, scrolled }: TitlebarProps): JSX.Element {
 			className={cn(
 				"app-titlebar relative flex h-12 select-none items-center",
 				"justify-between bg-canvas ps-6 shadow-[inset_0_-1px_0_hsl(var(--divider))]",
-				isMac && "pe-6",
 			)}
 		>
 			<Navigation />
@@ -67,38 +65,36 @@ export function Titlebar({ isMac, scrolled }: TitlebarProps): JSX.Element {
 				<UpdateChip />
 				<StatusChips />
 
-				{!isMac && (
-					<div className="no-drag ms-2 flex">
-						<button
-							type="button"
-							onClick={handleMinimize}
-							className={cn(windowControl, "hover:bg-float hover:text-strong")}
-							aria-label={t("Minimize")}
-						>
-							<Minus className="size-4" />
-						</button>
-						<button
-							type="button"
-							onClick={handleMaximize}
-							className={cn(windowControl, "hover:bg-float hover:text-strong")}
-							aria-label={t(isMaximized ? "Restore" : "Maximize")}
-						>
-							{isMaximized ? (
-								<span className="size-3 border border-current" />
-							) : (
-								<CornersOut className="size-4" />
-							)}
-						</button>
-						<button
-							type="button"
-							onClick={handleClose}
-							className={cn(windowControl, "hover:bg-danger hover:text-white")}
-							aria-label={t("Close")}
-						>
-							<X className="size-4" />
-						</button>
-					</div>
-				)}
+				<div className="no-drag ms-2 flex">
+					<button
+						type="button"
+						onClick={handleMinimize}
+						className={cn(windowControl, "hover:bg-float hover:text-strong")}
+						aria-label={t("Minimize")}
+					>
+						<Minus className="size-4" />
+					</button>
+					<button
+						type="button"
+						onClick={handleMaximize}
+						className={cn(windowControl, "hover:bg-float hover:text-strong")}
+						aria-label={t(isMaximized ? "Restore" : "Maximize")}
+					>
+						{isMaximized ? (
+							<span className="size-3 border border-current" />
+						) : (
+							<CornersOut className="size-4" />
+						)}
+					</button>
+					<button
+						type="button"
+						onClick={handleClose}
+						className={cn(windowControl, "hover:bg-danger hover:text-white")}
+						aria-label={t("Close")}
+					>
+						<X className="size-4" />
+					</button>
+				</div>
 			</div>
 
 			{/* The pane owns the scroll, so the lift under the header is driven by its scrollTop. */}

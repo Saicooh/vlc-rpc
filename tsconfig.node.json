@@ -1,32 +1,15 @@
 {
-	"extends": "@electron-toolkit/tsconfig/tsconfig.node.json",
+	"extends": "./tsconfig.base.json",
 	"include": [
-		"electron.vite.config.*",
-		"vitest.config.*",
+		"vite.config.ts",
+		"vitest.config.ts",
+		"src/engine/**/*",
 		"src/main/**/*",
-		"src/preload/**/*",
-		"src/shared/**/*",
-		"src/engine/**/*"
+		"src/shared/**/*"
 	],
-	"exclude": ["node_modules"],
 	"compilerOptions": {
 		"composite": true,
-		"module": "NodeNext",
-		"moduleResolution": "NodeNext",
-		"types": ["electron-vite/node"],
-		"baseUrl": ".",
-		"paths": {
-			"@main/*": ["src/main/*"],
-			"@preload/*": ["src/preload/*"],
-			"@shared/*": ["src/shared/*"],
-			"@resources/*": ["resources/*"]
-		},
-		"incremental": true,
 		"tsBuildInfoFile": "./.tsbuildinfo-node",
-		"skipLibCheck": true,
-		"noUncheckedIndexedAccess": true,
-		"exactOptionalPropertyTypes": true,
-		"noImplicitOverride": true,
-		"noFallthroughCasesInSwitch": true
+		"types": ["node"]
 	}
 }

@@ -3,12 +3,9 @@ import { loadEnv } from "vite"
 
 // Only this bundle runs in the private QuickJS context. The WebView never
 // receives the native bindings, the AcoustID key or the filesystem adapter.
-const bindings = {
-	electron: "desktop",
-	"electron-updater": "updates",
-	"@electron-toolkit/utils": "desktop",
-	"electron-conf/main": "storage",
-	"@xhayper/discord-rpc": "rpc",
+// QuickJS has no Node library, so the few functions the rules use from it are
+// answered by the host. The unit tests run the same rules against the real one.
+const node = {
 	"node:fs": "files",
 	"node:fs/promises": "files",
 	"node:child_process": "files",
@@ -17,7 +14,6 @@ const bindings = {
 	"node:url": "files",
 	"node:path": "paths",
 	"node:os": "files",
-	"@main/core/logger": "logger",
 }
 const env = loadEnv("production", process.cwd(), "MAIN_VITE_")
 await build({
@@ -32,8 +28,9 @@ await build({
 	charset: "utf8",
 	alias: {
 		...Object.fromEntries(
-			Object.entries(bindings).map(([key, file]) => [key, `./src/engine/${file}.ts`]),
+			Object.entries(node).map(([name, file]) => [name, `./src/engine/${file}.ts`]),
 		),
+		"@engine": "./src/engine",
 		"@main": "./src/main",
 		"@shared": "./src/shared",
 		buffer: "buffer/",

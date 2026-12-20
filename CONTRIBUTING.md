@@ -4,15 +4,18 @@ Conventions for this repository. They exist so the codebase reads as one voice.
 
 ## Project structure
 
-The main process is organized by feature, not by utility:
+The rules live in TypeScript, organized by feature and not by utility. Rust owns everything that
+touches Windows:
 
 ```
 src/main/
-  main.ts          Composition root. Builds the object graph and starts the app.
+  services.ts      Composition root. Builds the object graph.
   core/            Cross cutting infrastructure: logger, config, ipc, clock.
   features/<name>/ One folder per feature. Owns its types, handlers and services.
+src/engine/        What the rules ask of the host: files, HTTP, Discord's pipe, updates, timers.
 src/shared/        Contract between main and renderer. Nothing else.
-src/renderer/      Also organized by feature.
+src/renderer/      Also organized by feature. `host.ts` is its only door to the rest.
+src-tauri/         The host: window, tray, Discord's pipe, HTTP, files, startup and updates.
 ```
 
 A module belongs in `shared/` only when three or more features use it *and* it carries no business
@@ -56,7 +59,7 @@ constructor(private readonly discord: Discord.Client) {}
 
 Never write `DiscordClient` in a file already inside `features/discord/`.
 
-Note that `import * as` hurts tree shaking. It is free in `main` (Node, never shipped to a browser)
+Note that `import * as` hurts tree shaking. It is free in `main` (bundled once into the executable)
 but should be avoided in `renderer`, where named imports are preferred.
 
 ## Imports and barrels
@@ -75,7 +78,7 @@ A barrel (`index.ts`) only re-exports. It never contains an implementation. Six 
 
 **Classes with constructor injection, not singletons.** A `private static instance` is global state
 wearing a class costume: it cannot be instantiated twice, faked in a test, or inspected. Dependencies
-are declared in the constructor and wired once in `main.ts`.
+are declared in the constructor and wired once in `services.ts`.
 
 **Functions for pure transformations.** A class with no state is a function with extra steps.
 
@@ -142,14 +145,14 @@ fixtures. The suite must run without VLC, without Discord and without network ac
 When refactoring, write characterization tests first: they capture current behavior, bugs included.
 A later diff in those snapshots is the list of behavior changes you actually made.
 
-Five gates run on every push: `lint:check`, `typecheck`, `test`, `build:win`, `test:e2e`. Run them with
+Six gates run on every push: `lint:check`, `typecheck`, `test`, `test:rust`, `build:win`, `test:e2e`. Run them with
 `bun run`, and reach a binary directly with `bunx`, which resolves the one in `node_modules`.
 
 Do not use `npx` here. It resolves a bare name against the registry, so `npx biome` runs an
 unrelated package that exits 0 without checking anything, and `npx tsc` runs one that refuses to
 compile. Both look like a passing gate.
 
-`test:e2e` builds the app and opens Electron on Windows. It uses temporary settings, a local VLC
+`test:e2e` builds the app and opens it on Windows. It uses temporary settings, a local VLC
 HTTP server and an isolated Discord RPC pipe; it never connects to the developer's Discord. See
 [docs/TESTING.md](./docs/TESTING.md) for the scenarios and boundaries.
 

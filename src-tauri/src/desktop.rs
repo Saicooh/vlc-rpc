@@ -2,6 +2,7 @@ use crate::{engine::Engine, platform::Profile, Outcome};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use tauri::{
+    ipc::InvokeResponseBody,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
@@ -40,11 +41,17 @@ pub fn report_fatal(error: &str) {
     }
 }
 
+/// Only web pages. A file or a script address would run on the user's computer.
+fn web_url(url: &str) -> Option<url::Url> {
+    let parsed = url::Url::parse(url).ok()?;
+    matches!(parsed.scheme(), "https" | "http").then_some(parsed)
+}
+
 #[tauri::command]
 pub fn open_external(app: AppHandle, url: String) -> Result<(), String> {
-    let parsed = url::Url::parse(&url).map_err(|_| "Invalid URL")?;
-    if !matches!(parsed.scheme(), "https" | "http") || cfg!(feature = "e2e") {
-        return Err("Blocked external URL".into());
+    let parsed = web_url(&url).ok_or("Blocked external URL")?;
+    if cfg!(feature = "e2e") {
+        return Err("External pages stay closed during tests".into());
     }
     app.opener()
         .open_url(parsed.to_string(), None::<String>)
@@ -52,16 +59,24 @@ pub fn open_external(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn request(app: AppHandle, channel: String, args: Value) -> Outcome {
-    if channel == "system:platform" {
-        return Ok(json!("win32"));
-    }
-    if !channel.starts_with("window:") {
-        return app.state::<Engine>().invoke(channel, args).await;
-    }
+pub async fn request(
+    app: AppHandle,
+    channel: String,
+    args: Value,
+) -> Result<InvokeResponseBody, String> {
+    // The private engine already serialized its answer with JSON.stringify.
+    let body = if channel.starts_with("window:") {
+        window_request(&app, &channel, args)?.to_string()
+    } else {
+        app.state::<Engine>().invoke(channel, args).await?
+    };
+    Ok(InvokeResponseBody::Json(body))
+}
+
+fn window_request(app: &AppHandle, channel: &str, args: Value) -> Outcome {
     let window = app.get_webview_window("main").ok_or("Window closed")?;
     let state = app.state::<Desktop>();
-    let action = match channel.as_str() {
+    let action = match channel {
         "window:is-visible" => return Ok(json!(window.is_visible().unwrap_or(false))),
         "window:is-maximized" => return Ok(json!(window.is_maximized().unwrap_or(false))),
         "window:set-draft" => {
@@ -70,7 +85,7 @@ pub async fn request(app: AppHandle, channel: String, args: Value) -> Outcome {
         }
         "window:maximize" if window.is_maximized().unwrap_or(false) => window.unmaximize(),
         "window:maximize" => window.maximize(),
-        "window:minimize" if !keep_alive(&app) => window.minimize(),
+        "window:minimize" if !keep_alive(app) => window.minimize(),
         "window:minimize" | "window:close" => window.close(),
         _ => return Err("Unknown window command".into()),
     };
@@ -112,6 +127,12 @@ fn show_inner(app: &AppHandle) -> tauri::Result<()> {
             .visible(false)
             .disable_drag_drop_handler()
             .browser_accelerator_keys(cfg!(debug_assertions))
+            // Setting any flag replaces the defaults, so the first one repeats
+            // them. This page has nothing to accelerate, and without a GPU process
+            // the window paints in a third of the time and holds less memory.
+            .additional_browser_args(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu",
+            )
             .background_color(tauri::window::Color(0, 0, 0, 255))
             .data_directory(profile.root.join("WebView2"))
             .on_navigation(|url| {
@@ -260,4 +281,18 @@ pub fn call(app: &AppHandle, op: &str, args: &Value, installed: bool) -> Outcome
         _ => return Err("Unavailable desktop operation".into()),
     }
     Ok(Value::Null)
+}
+
+#[test]
+fn opens_web_links_only() {
+    assert!(web_url("https://example.test/page").is_some());
+    assert!(web_url("http://example.test/page").is_some());
+    for url in [
+        "file:///C:/Windows/system.ini",
+        "javascript:alert(1)",
+        "powershell:run",
+        "not a url",
+    ] {
+        assert!(web_url(url).is_none(), "{url}");
+    }
 }

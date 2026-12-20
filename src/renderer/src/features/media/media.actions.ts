@@ -1,8 +1,17 @@
 import { vlcStatusStore } from "@renderer/features/vlc/vlc.store"
 import { logger } from "@renderer/lib/utils"
 import type { VlcStatus } from "@shared/vlc/vlc.types"
+import equal from "fast-deep-equal"
 import { type InfoStamp, mergeVlcStatus, stampsAgree } from "./media.mapper"
-import { correctionStore, lastPresenceStore, mediaStore } from "./media.store"
+import { type MediaState, correctionStore, lastPresenceStore, mediaStore } from "./media.store"
+
+/**
+ * A poll that learned nothing must not redraw the page. `position` moves on
+ * every one of them and no screen draws it, so on its own it is not news.
+ */
+function setMedia(next: MediaState): void {
+	if (!equal({ ...mediaStore.get(), position: next.position }, next)) mediaStore.set(next)
+}
 
 /**
  * Bumped by every correction the user writes. A read that was asked for under
@@ -11,6 +20,17 @@ import { correctionStore, lastPresenceStore, mediaStore } from "./media.store"
 let corrections = 0
 let playbackRevision = 0
 let pendingInfo: { stamp: InfoStamp; revision: number; promise: Promise<void> } | null = null
+/**
+ * The last answer that reached the screen. A poll asks again at once for a new
+ * file, and otherwise only often enough to notice a catalog that came back.
+ */
+let settledInfo: { stamp: InfoStamp; revision: number; at: number } | null = null
+const INFO_REFRESH_MS = 10_000
+
+/** A preference can change which title or cover a file resolves to. */
+export function expireMediaInfo(): void {
+	settledInfo = null
+}
 
 function stampNow(): InfoStamp {
 	const current = mediaStore.get()
@@ -37,7 +57,7 @@ export function updateFromVlcStatus(status: VlcStatus | null): void {
 	) {
 		playbackRevision += 1
 	}
-	mediaStore.set(current)
+	setMedia(current)
 }
 
 export function refreshMediaInfo(status?: VlcStatus): Promise<void> {
@@ -45,6 +65,13 @@ export function refreshMediaInfo(status?: VlcStatus): Promise<void> {
 	// Polls share pending enrichment; a manual correction always asks again.
 	if (status && pendingInfo?.revision === playbackRevision && stampsAgree(asked, pendingInfo.stamp))
 		return pendingInfo.promise
+	if (
+		status &&
+		settledInfo?.revision === playbackRevision &&
+		stampsAgree(asked, settledInfo.stamp) &&
+		Date.now() - settledInfo.at < INFO_REFRESH_MS
+	)
+		return Promise.resolve()
 	const promise = readMediaInfo(asked, playbackRevision, status)
 	pendingInfo = { stamp: asked, revision: playbackRevision, promise }
 	void promise.finally(() => {
@@ -73,7 +100,7 @@ async function readMediaInfo(
 		}
 
 		if (!mediaInfo || !mediaInfo.active) {
-			mediaStore.set({
+			setMedia({
 				...mediaStore.get(),
 				contentType: null,
 				contentImageUrl: null,
@@ -98,7 +125,7 @@ async function readMediaInfo(
 		// the words the user just deleted sitting there until the file changed.
 		const fileTitle = mediaInfo.media?.title || mediaStore.get().fileTitle
 
-		mediaStore.set({
+		setMedia({
 			...mediaStore.get(),
 			privacy: mediaInfo.content_privacy ?? null,
 			sourceUri: mediaInfo.media.sourceUri ?? null,
@@ -129,8 +156,7 @@ async function readMediaInfo(
 			overrideBinding: mediaInfo.override_binding ?? null,
 			nameSource: mediaInfo.content_name_source ?? null,
 		})
-
-		logger.info("Media information updated")
+		settledInfo = { stamp: stampNow(), revision, at: Date.now() }
 	} catch (error) {
 		logger.error(`Error fetching media info: ${error}`)
 	}
@@ -144,7 +170,7 @@ async function refreshContentPrivacy(
 	try {
 		const privacy = await window.api.privacy.describe(status)
 		if (revision === playbackRevision && stampsAgree(asked, stampNow())) {
-			mediaStore.set({ ...mediaStore.get(), privacy })
+			setMedia({ ...mediaStore.get(), privacy })
 		}
 	} catch (error) {
 		logger.error(`Error checking content visibility: ${error}`)
@@ -217,7 +243,8 @@ export async function decideAudioMatch(
 /** Reported rather than rebuilt: Home reveals a mismatch, so it must not be able to invent one. */
 export async function refreshLastPresence(): Promise<void> {
 	try {
-		lastPresenceStore.set(await window.api.discord.getLastPresence())
+		const presence = await window.api.discord.getLastPresence()
+		if (!equal(lastPresenceStore.get(), presence)) lastPresenceStore.set(presence)
 	} catch (error) {
 		logger.error(`Error fetching the last presence: ${error}`)
 	}

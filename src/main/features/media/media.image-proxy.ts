@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { imageMimeType } from "@main/core/image"
 import { logger } from "@main/core/logger"
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -39,7 +40,6 @@ export class ImageProxy {
 		if (cached && Date.now() / 1000 - cached.timestamp < this.cacheTtl) {
 			this.cache.delete(source)
 			this.cache.set(source, cached)
-			logger.info(`Using cached image data for: ${this.sanitizeUrl(source)}`)
 			return cached.dataUrl
 		}
 		if (cached) this.removeCached(source)
@@ -63,16 +63,15 @@ export class ImageProxy {
 		const controller = new AbortController()
 		const timeout = setTimeout(() => controller.abort(), IMAGE_TIMEOUT_MS)
 		try {
-			let buffer: Buffer
+			let base64: string
 			let contentType: string
 
 			if (source.startsWith("file://")) {
 				const filePath = fileURLToPath(source)
 				logger.info(`Loading local file: ${this.sanitizeUrl(filePath)}`)
 				if ((await fs.stat(filePath)).size > MAX_IMAGE_BYTES) throw new Error("Image too large")
-				buffer = await fs.readFile(filePath, { signal: controller.signal })
-				if (buffer.length > MAX_IMAGE_BYTES) throw new Error("Image too large")
-				contentType = this.getContentTypeFromFileName(filePath)
+				base64 = await fs.readFile(filePath, { encoding: "base64", signal: controller.signal })
+				contentType = imageMimeType(filePath)
 			} else if (source.startsWith("http://") || source.startsWith("https://")) {
 				logger.info(`Fetching remote image: ${this.sanitizeUrl(source)}`)
 				const response = await fetch(source, {
@@ -86,15 +85,17 @@ export class ImageProxy {
 					throw new Error(`Failed to fetch image: ${response.status} ${response.statusText}`)
 				}
 
-				buffer = await this.readImageBody(response)
-				contentType =
-					response.headers.get("content-type") || this.getContentTypeFromFileName(source)
+				base64 = await this.readImageBody(response)
+				contentType = response.headers.get("content-type") || imageMimeType(source)
 			} else {
 				logger.warn(`Unsupported image source format: ${this.sanitizeUrl(source)}`)
 				return null
 			}
 
-			return `data:${contentType};base64,${buffer.toString("base64")}`
+			// Check the actual bytes too, in case a file grew after stat or a server lied.
+			const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0
+			if ((base64.length / 4) * 3 - padding > MAX_IMAGE_BYTES) throw new Error("Image too large")
+			return `data:${contentType};base64,${base64}`
 		} catch (error) {
 			controller.abort()
 			logger.error(
@@ -106,12 +107,15 @@ export class ImageProxy {
 		}
 	}
 
-	private async readImageBody(response: Response): Promise<Buffer> {
+	private async readImageBody(response: Response & { base64?: string }): Promise<string> {
 		if (Number(response.headers.get("content-length")) > MAX_IMAGE_BYTES) {
 			await response.body?.cancel()
 			throw new Error("Image too large")
 		}
-		if (!response.body) return Buffer.alloc(0)
+		// The native host exposes a lazy encoder for a complete binary response.
+		const encoded = response.base64
+		if (encoded !== undefined) return encoded
+		if (!response.body) return ""
 		const reader = response.body.getReader()
 		const chunks: Uint8Array[] = []
 		let bytes = 0
@@ -126,14 +130,15 @@ export class ImageProxy {
 				}
 				chunks.push(value)
 			}
-			return Buffer.concat(chunks, bytes)
+			return Buffer.concat(chunks, bytes).toString("base64")
 		} finally {
 			reader.releaseLock()
 		}
 	}
 
 	private cacheImage(source: string, dataUrl: string): void {
-		const bytes = Buffer.byteLength(dataUrl)
+		// Base64 is ASCII. Encoding the entire image to count its bytes costs another full copy.
+		const bytes = dataUrl.length
 		if (bytes > this.maxCacheBytes) return
 		const now = Math.floor(Date.now() / 1000)
 		for (const [key, entry] of this.cache) {
@@ -154,26 +159,6 @@ export class ImageProxy {
 		if (!entry) return
 		this.cacheBytes -= entry.bytes
 		this.cache.delete(source)
-	}
-
-	private getContentTypeFromFileName(fileName: string): string {
-		const extension = fileName.toLowerCase().split(".").pop() || ""
-
-		switch (extension) {
-			case "jpg":
-			case "jpeg":
-				return "image/jpeg"
-			case "png":
-				return "image/png"
-			case "gif":
-				return "image/gif"
-			case "webp":
-				return "image/webp"
-			case "bmp":
-				return "image/bmp"
-			default:
-				return "image/jpeg"
-		}
 	}
 
 	/** A local path is logged as its last two segments: the rest is the user's disk. */

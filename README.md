@@ -21,13 +21,13 @@ Show what you are playing in VLC on your Discord profile, with artwork when avai
 
 ## Install and first run
 
-This branch builds the Tauri edition. Published releases may still use Electron. Exit the previous app from its tray menu before trying this version. On first launch it copies your saved preferences, exclusions, caches and corrections to a separate profile.
-
 Download the installer or portable build from [Releases](https://github.com/Saicooh/vlc-rpc/releases). Published builds are for 64-bit Windows 10 and 11.
 
 You also need VLC and the Discord desktop app. In Discord, enable **Settings → Activity Privacy → Display current activity as a status message**. Rich Presence does not work through Discord in a browser.
 
 On first run, the app helps you enable VLC's HTTP interface. **Close VLC before setup and reopen it afterward** so VLC reads the new settings. The app uses a password to connect to VLC on your own computer. If port 9080 is already in use, change it in the app's Settings while VLC is closed, then reopen VLC.
+
+**Coming from 5.x?** Exit the old app from its tray menu first. On its first launch, version 6 copies your preferences, exclusions, caches and corrections. Then uninstall the old one from Windows Settings, or both will start with Windows. Version 5 cannot update itself to 6, so this one time the download is by hand.
 
 The installer can start with Windows. The portable build is a single EXE that uses the WebView2 Runtime on Windows and keeps its settings in your user profile. An internet connection is needed for artwork, episode lookups, and updates. VLC playback information is read locally.
 
@@ -64,7 +64,7 @@ Corrections have different scopes: a video correction follows the title parsed f
 
 ## Development
 
-The desktop app uses Rust and Tauri v2 with React in WebView2. The presence engine runs the existing TypeScript rules in a private QuickJS context inside the Rust process. It keeps working when the WebView closes. See [the desktop migration notes](docs/TAURI.md) for setup, profile migration and rollback.
+The desktop app uses Rust and Tauri v2 with React in WebView2. The presence engine runs the TypeScript rules in a private QuickJS context inside the Rust process. It keeps working when the WebView closes. See [how the desktop app works](docs/TAURI.md) for setup, profile import and measurements.
 
 Use Windows x64, Bun 1.4.2, Node.js 22.18 or newer, Rust stable and the Visual Studio C++ build tools with the Windows SDK.
 

@@ -1,16 +1,38 @@
-import type { SetActivity } from "@xhayper/discord-rpc"
+import type { DiscordPresenceData } from "@shared/presence/presence.types"
 import { events, request } from "./host"
 
-export const StatusDisplayType = { DETAILS: 2 }
+/** Shows the details line, rather than the application's name, beside the user. */
+const STATUS_DISPLAY_DETAILS = 2
+
+export interface Activity {
+	type: NonNullable<DiscordPresenceData["activity_type"]>
+	instance: boolean
+	largeImageKey: string
+	largeImageText?: string
+	smallImageKey?: string
+	smallImageText?: string
+	name?: string
+	details?: string
+	state?: string
+	/** Milliseconds, as Discord's client reads them. */
+	startTimestamp?: number
+	endTimestamp?: number
+	partyId?: string
+	partySize?: number
+	partyMax?: number
+	buttons?: Array<{ label: string; url: string }>
+}
+
 type Listener = (value?: unknown) => void
+
 export class Client {
 	private listeners = new Map<string, Listener>()
 	isConnected = false
 	constructor(private readonly options: { clientId: string }) {}
-	on(event: string, handler: Listener) {
+	on(event: "ready" | "disconnected", handler: Listener): void {
 		this.listeners.set(event, handler)
 	}
-	async login() {
+	async login(): Promise<void> {
 		let disconnected = false
 		events.set("disconnected", () => {
 			disconnected = true
@@ -22,21 +44,22 @@ export class Client {
 		this.isConnected = true
 		this.listeners.get("ready")?.()
 	}
-	async destroy() {
+	async destroy(): Promise<void> {
 		this.isConnected = false
 		events.delete("disconnected")
 		await request("disconnect", [])
 	}
 	user = {
-		clearActivity: () => request("activity", [null]),
-		setActivity: (value: SetActivity) =>
+		clearActivity: () => request<unknown>("activity", [null]),
+		/** Discord answers with the activity as it registered it. */
+		setActivity: (value: Activity) =>
 			request<{ name?: unknown; assets?: { large_image?: unknown } } | null>("activity", [
 				{
 					type: value.type,
 					name: value.name,
 					created_at: Date.now(),
-					instance: !!value.instance,
-					status_display_type: value.statusDisplayType,
+					instance: value.instance,
+					status_display_type: STATUS_DISPLAY_DETAILS,
 					details: value.details || undefined,
 					state: value.state || undefined,
 					timestamps:

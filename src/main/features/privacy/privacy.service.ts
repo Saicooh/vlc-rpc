@@ -1,16 +1,13 @@
-import { posix, win32 } from "node:path"
+import { win32 as paths } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { AppConfig } from "@shared/config/app-config"
 import type { ContentExclusion, ContentPrivacy } from "@shared/privacy/privacy.types"
 import type { VlcStatus } from "@shared/vlc/vlc.types"
 
-export function localPath(
-	uri: string | null | undefined,
-	platform = process.platform,
-): string | null {
+export function localPath(uri: string | null | undefined): string | null {
 	if (!uri || !/^file:/i.test(uri)) return null
 	try {
-		return fileURLToPath(uri, { windows: platform === "win32" })
+		return fileURLToPath(uri, { windows: true })
 	} catch {
 		return null
 	}
@@ -18,14 +15,9 @@ export function localPath(
 
 export function matchingExclusion(
 	file: string,
-	rules: ContentExclusion[],
-	platform = process.platform,
+	rules: readonly ContentExclusion[],
 ): ContentExclusion | null {
-	const paths = platform === "win32" ? win32 : posix
-	const normalize = (value: string) => {
-		const normalized = paths.normalize(value)
-		return platform === "win32" ? normalized.toLowerCase() : normalized
-	}
+	const normalize = (value: string) => paths.normalize(value).toLowerCase()
 	const target = normalize(file)
 	return (
 		rules.find((rule) => {
@@ -54,6 +46,9 @@ export class Service {
 	private uriKey = ""
 	private uriRead: Promise<string | null> | null = null
 	private retryAt = 0
+	// Every settings write replaces the exclusions array.
+	// Keep just the current URI so every guard can still check the latest rules.
+	private lastCheck: { rules: readonly ContentExclusion[]; result: ContentPrivacy } | null = null
 
 	constructor(
 		private readonly vlc: PrivacyVlc,
@@ -65,10 +60,11 @@ export class Service {
 			this.uriKey = ""
 			this.uriRead = null
 			this.retryAt = 0
+			this.lastCheck = null
 			return { sourceUri: null, path: null, folder: null, exclusion: null, hidden: false }
 		}
 		let uri = status.media.sourceUri ?? null
-		if ((!uri || force) && status.active) {
+		if (!uri || force) {
 			const key = `${status.plid}|${status.media.filename ?? ""}|${status.media.title ?? ""}`
 			if (force || key !== this.uriKey || !this.uriRead || Date.now() >= this.retryAt) {
 				this.uriKey = key
@@ -82,21 +78,32 @@ export class Service {
 			uri = await this.uriRead
 			status.media.sourceUri = uri ?? undefined
 		}
+		return { ...this.checkUri(uri, this.config.get("contentExclusions") ?? []) }
+	}
+
+	private checkUri(uri: string | null, rules: readonly ContentExclusion[]): ContentPrivacy {
+		if (this.lastCheck?.rules === rules && this.lastCheck.result.sourceUri === uri) {
+			return this.lastCheck.result
+		}
 		const path = localPath(uri)
-		const rules = this.config.get("contentExclusions") ?? []
-		const exclusion = path ? matchingExclusion(path, rules) : null
-		return {
+		const exclusion = path && rules.length ? matchingExclusion(path, rules) : null
+		const result = {
 			sourceUri: uri,
 			path,
-			folder: path ? (process.platform === "win32" ? win32 : posix).dirname(path) : null,
+			folder: path ? paths.dirname(path) : null,
 			exclusion,
 			// With saved exclusions, wait for VLC's URI instead of publishing an unidentified file.
 			hidden: exclusion !== null || (rules.length > 0 && (!uri || (/^file:/i.test(uri) && !path))),
 		}
+		this.lastCheck = { rules, result }
+		return result
 	}
 
 	public async isExcluded(status: VlcStatus): Promise<boolean> {
-		if (!this.config.get("contentExclusions")?.length) return false
+		const rules = this.config.get("contentExclusions")
+		if (!rules?.length) return false
+		if (status.active && status.media.sourceUri)
+			return this.checkUri(status.media.sourceUri, rules).hidden
 		return (await this.describe(status)).hidden
 	}
 

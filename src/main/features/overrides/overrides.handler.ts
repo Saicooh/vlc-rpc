@@ -1,3 +1,4 @@
+import { isHttpUrl } from "@main/core/image"
 import { registerHandler } from "@main/core/ipc"
 import { logger } from "@main/core/logger"
 import type { OverrideDraft, OverrideSaveResult } from "@shared/ipc/channels"
@@ -54,16 +55,6 @@ async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>): Promise
 /** Not every correction carries one: a revert names no image and no words. */
 function coverOf(draft: OverrideDraft): string | undefined {
 	return "cover" in draft ? draft.cover : undefined
-}
-
-function isHttpUrl(value: string): boolean {
-	let parsed: URL
-	try {
-		parsed = new URL(value)
-	} catch {
-		return false
-	}
-	return parsed.protocol === "http:" || parsed.protocol === "https:"
 }
 
 /**

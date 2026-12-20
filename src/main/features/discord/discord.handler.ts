@@ -80,26 +80,12 @@ export class DiscordRpcHandler {
 			return await this.discord.connect()
 		})
 
-		registerHandler("discord:disconnect", async () => {
-			await this.discord.close()
-			return true
-		})
-
 		registerHandler("discord:status", () => {
 			return this.discord.isConnected()
 		})
 
 		registerHandler("discord:update", async () => {
 			return await this.updatePresence(true)
-		})
-
-		registerHandler("discord:start-loop", async () => {
-			return this.startUpdateLoop()
-		})
-
-		registerHandler("discord:stop-loop", () => {
-			this.stopUpdateLoop()
-			return true
 		})
 
 		registerHandler("discord:reconnect", async () => {

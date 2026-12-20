@@ -40,7 +40,7 @@ function withPresets(presets: Pick<AppConfig, "layoutPreset" | "videoLayoutPrese
 
 // The catalog barrel, reached from presence.state for the video branch, opens
 // its own Conf store on import.
-vi.mock("electron-conf/main", () => ({
+vi.mock("@engine/storage", () => ({
 	Conf: class {
 		get(): Record<string, never> {
 			return {}
