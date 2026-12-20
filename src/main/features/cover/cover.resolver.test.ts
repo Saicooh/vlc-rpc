@@ -1,16 +1,17 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { promises as fs, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import type { Client as VlcClient } from "@main/features/vlc"
 import type { VlcStatus } from "@shared/vlc/vlc.types"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { Store } from "./cover.store"
+import { Store } from "./cover.store"
 import type { UploadedImage, Uploader } from "./cover.uploader"
 
 vi.mock("@main/core/logger", () => ({
 	logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
 }))
+vi.mock("@main/core/config", () => ({ configService: { get: () => undefined } }))
 
 import { Resolver, imageExtension } from "./cover.resolver"
 
@@ -51,6 +52,43 @@ function fakeVlc(): VlcClient {
 		getCurrentFileUri: async () => "file:///music/song.mp3",
 	} as unknown as VlcClient
 }
+
+describe("Artwork paths", () => {
+	afterEach(() => vi.restoreAllMocks())
+
+	it.runIf(process.platform === "win32")(
+		"keeps the server and share for artwork and metadata",
+		async () => {
+			const store = new Store()
+			const read = vi.spyOn(fs, "readFile").mockResolvedValue(Buffer.from([0xff, 0xd8]))
+			const lookup = vi.spyOn(store, "readMetadataTags").mockResolvedValue(null)
+			const save = vi.spyOn(store, "writeMetadataTags").mockResolvedValue(true)
+			const url = "https://example.test/cover.jpg"
+			const uploader = fakeUploader(async () => ({ url, expiryHours: 24 }))
+			const resolver = new Resolver(fakeVlc(), store, uploader)
+			const track = status({
+				sourceUri: "file://nas/m%C3%BAsica/track%201.flac",
+				artworkUrl: "file://nas/m%C3%BAsica/cover%20%231.jpg",
+			})
+			expect(await resolver.fetch(track)).toEqual({ kind: "published", url })
+			expect(read).toHaveBeenCalledWith("\\\\nas\\música\\cover #1.jpg")
+			expect(lookup).toHaveBeenCalledWith("\\\\nas\\música\\track 1.flac")
+			expect(save).toHaveBeenCalledWith("\\\\nas\\música\\track 1.flac", {})
+		},
+	)
+
+	it("does not treat an encoded separator as part of a file path", async () => {
+		const store = new Store()
+		const read = vi.spyOn(fs, "readFile").mockRejectedValue(new Error("Unexpected read"))
+		const upload = vi.fn()
+		const resolver = new Resolver(fakeVlc(), store, fakeUploader(upload))
+		const artworkUrl = "file:///C:/Music/a%2Fb.jpg"
+		expect(store.vlcUriToFilePath(artworkUrl)).toBeNull()
+		expect(await resolver.fetch(status({ artworkUrl }))).toEqual({ kind: "publish-failed" })
+		expect(read).not.toHaveBeenCalled()
+		expect(upload).not.toHaveBeenCalled()
+	})
+})
 
 describe("Resolver caching", () => {
 	it("resolves once and reuses the result across calls with the same coverKey", async () => {

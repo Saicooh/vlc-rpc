@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { logger } from "@main/core/logger"
 import type { Client as VlcClient } from "@main/features/vlc"
 import type { VlcStatus } from "@shared/vlc/vlc.types"
@@ -120,7 +121,7 @@ export class Resolver {
 		status: VlcStatus,
 	): Promise<CoverOutcome> {
 		try {
-			const localPath = decodeURIComponent(artworkUrl.replace("file://", "")).replace(/^\//, "")
+			const localPath = fileURLToPath(artworkUrl)
 			const imageBuffer = await fs.readFile(localPath)
 			if (!(await this.contentAllowed(status))) return { kind: "uploads-disabled" }
 			const filename = `cover_${Date.now()}.${imageExtension(imageBuffer)}`

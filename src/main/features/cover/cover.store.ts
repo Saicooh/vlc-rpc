@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { configService } from "@main/core/config"
 import { logger } from "@main/core/logger"
 import type { FileMetadata } from "@shared/config/app-config"
@@ -13,7 +14,7 @@ export class Store {
 	public vlcUriToFilePath(uri: string): string | null {
 		if (!uri.startsWith("file://")) return null
 		try {
-			return decodeURIComponent(uri.replace("file://", "")).replace(/^\//, "").replace(/\//g, "\\")
+			return fileURLToPath(uri, { windows: true })
 		} catch (error) {
 			logger.error(`Error converting VLC URI to file path: ${error}`)
 			return null
