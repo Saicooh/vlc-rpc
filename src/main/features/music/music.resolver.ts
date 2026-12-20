@@ -423,7 +423,7 @@ export class Resolver {
 		if (this.overrides.accepts(byRecord)) {
 			// Another line-up of the same album may already carry the correction,
 			// and then this file reads and edits that one rather than starting its own.
-			const shared = sharedAudioOverride(byRecord, this.overrides.keys())
+			const shared = sharedAudioOverride(byRecord, this.overrides.keys(), query.artists[0])
 			return { kind: "metadata", key: shared ?? byRecord }
 		}
 

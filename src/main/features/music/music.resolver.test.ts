@@ -1028,6 +1028,20 @@ describe("Resolver.overrideTargetFor", () => {
 		)
 	})
 
+	it("preserves the matching guest's correction when several were saved before grouping", async () => {
+		const key = "audio:luna feat sol|orbita"
+		const { resolver } = targeting({
+			"audio:luna feat estrella|orbita": handPicked,
+			[key]: handPicked,
+		})
+		const current = status({ title: "Sur", artist: "Luna feat. Sol", album: "Órbita" })
+		expect(await resolver.overrideTargetFor(current)).toEqual({
+			kind: "metadata",
+			key,
+			active: true,
+		})
+	})
+
 	it("reports a key an override is already saved under as active", async () => {
 		const { resolver } = targeting({ "audio:christian nodal|me deje llevar": handPicked })
 

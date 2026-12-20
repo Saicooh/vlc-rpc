@@ -37,9 +37,14 @@ export function musicKey(query: TrackQuery): string {
  * the cover of every other file with no artist tag.
  */
 export function audioOverrideKey(query: TrackQuery): string {
-	const artist = normalize(query.artists[0] ?? "")
+	const artist = leadCredit(normalize(query.artists[0] ?? ""))
 	const album = normalize(query.album ?? "")
 	return `${AUDIO_OVERRIDE_PREFIX}${artist}|${album.length > 0 ? album : normalize(query.title)}`
+}
+
+// Guests can change on each song. Keep the full credit for track lookups.
+function leadCredit(credit: string): string {
+	return credit.replace(/ (?:feat|ft|featuring) .+$/, "")
 }
 
 /**
@@ -54,25 +59,37 @@ function sharesCredit(a: string, b: string): boolean {
 }
 
 /**
- * The saved audio correction that applies to the record at `key`: its own, or
- * else one for the same album under a credit it shares, the longest such credit
- * first since it is the closest line-up. `null` when none applies.
+ * Prefer the album's current key, then an old key for its exact credit or lead
+ * artist. For joined artist tags, the longest shared credit is the closest match.
  */
-export function sharedAudioOverride(key: string, saved: readonly string[]): string | null {
+export function sharedAudioOverride(
+	key: string,
+	saved: readonly string[],
+	artistTag?: string,
+): string | null {
+	if (saved.length === 0) return null
 	if (saved.includes(key)) return key
 	const own = splitAudioKey(key)
 	if (own === null) return null
 
+	const original = artistTag && normalize(artistTag)
+	let legacy: string | undefined
 	let best: { key: string; artist: string } | null = null
 	for (const candidate of saved) {
 		const other = splitAudioKey(candidate)
 		if (other === null || other.record !== own.record) continue
-		if (!sharesCredit(own.artist, other.artist)) continue
-		if (best === null || other.artist.length > best.artist.length) {
-			best = { key: candidate, artist: other.artist }
+		const artist = leadCredit(other.artist)
+		if (artist === own.artist) {
+			if (other.artist === original) return candidate
+			legacy ??= candidate
+			continue
+		}
+		if (!sharesCredit(own.artist, artist)) continue
+		if (best === null || artist.length > best.artist.length) {
+			best = { key: candidate, artist }
 		}
 	}
-	return best?.key ?? null
+	return legacy ?? best?.key ?? null
 }
 
 function splitAudioKey(key: string): { artist: string; record: string } | null {
@@ -135,7 +152,8 @@ export function overrideCoversTrack(cacheKey: string, overrideKey: string): bool
 	if (!cacheKey.startsWith(TRACK_PREFIX)) return false
 	const override = splitAudioKey(overrideKey)
 	if (override === null) return false
-	const { artist, record } = override
+	const artist = leadCredit(override.artist)
+	const { record } = override
 
 	// `normalize` collapses everything that is not a letter or a digit, the pipe
 	// included, so no component can hold the separator these are split on.
@@ -146,6 +164,6 @@ export function overrideCoversTrack(cacheKey: string, overrideKey: string): bool
 
 	// A shared credit, not only an equal one: the correction also reaches the
 	// line-ups `sharedAudioOverride` hands it to.
-	if (!artists.some((credit) => sharesCredit(credit, artist))) return false
+	if (!artists.some((credit) => sharesCredit(leadCredit(credit), artist))) return false
 	return album.length > 0 ? album === record : title === record
 }

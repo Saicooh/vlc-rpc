@@ -91,6 +91,22 @@ describe("musicKey", () => {
 })
 
 describe("audioOverrideKey", () => {
+	it.each(["Luna feat. Sol", "Luna FT. Mar", "Luna (featuring Río)"])(
+		"shares album corrections for %s without changing the track credit",
+		(artist) => {
+			const track = { artists: [artist], title: "Sur", album: "Órbita" }
+			const solo = { ...track, artists: ["Luna"] }
+			expect(audioOverrideKey(track)).toBe("audio:luna|orbita")
+			expect(musicKey(track)).not.toBe(musicKey(solo))
+		},
+	)
+
+	it("keeps artist names that end in Feat or contain an ampersand", () => {
+		const track = { artists: ["Little Feat"], title: "Song" }
+		expect(audioOverrideKey(track)).toBe("audio:little feat|song")
+		expect(audioOverrideKey({ ...track, artists: ["Luna & Sol"] })).toBe("audio:luna sol|song")
+	})
+
 	it("gives every track of a record the same key, so one correction covers it", () => {
 		const first = audioOverrideKey({
 			artists: ["Christian Nodal"],
@@ -237,6 +253,14 @@ describe("fingerprintKey", () => {
 })
 
 describe("sharedAudioOverride", () => {
+	it("reuses a saved guest credit and evicts other guests on the same album", () => {
+		const old = "audio:luna feat sol|orbita"
+		const next = { artists: ["Luna ft. Mar"], title: "Sur", album: "Órbita" }
+		expect(sharedAudioOverride(audioOverrideKey(next), [old])).toBe(old)
+		expect(overrideCoversTrack(musicKey(next), old)).toBe(true)
+		expect(overrideCoversTrack(musicKey({ ...next, album: "Otro" }), old)).toBe(false)
+	})
+
 	// One FLAC album with several ARTIST tags per track, which VLC joins (#65).
 	const saved = ["audio:オカメp mai|used to it", "audio:the beatles|greatest hits"]
 

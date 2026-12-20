@@ -51,6 +51,17 @@ describe("Grouping corrections", () => {
 })
 
 describe("Grouping line-ups", () => {
+	it("groups old guest credits under the lead artist and keeps guests searchable", () => {
+		const saved = [
+			audio("audio:luna feat sol|orbita"),
+			audio("audio:luna ft mar|orbita"),
+			audio("audio:luna featuring rio|otro"),
+		]
+		const groups = groupOverrides(saved, "")
+		expect(groups.map((group) => [group.label, group.entries.length])).toEqual([["luna", 3]])
+		expect(groupOverrides(saved, "mar")[0]?.entries).toEqual([saved[1]])
+	})
+
 	it("lists every line-up of an artist under the artist alone", () => {
 		const groups = groupOverrides(
 			[

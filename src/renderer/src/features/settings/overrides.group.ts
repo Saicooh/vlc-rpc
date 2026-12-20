@@ -47,7 +47,8 @@ function searchableText(entry: OverrideListEntry, match: OverrideMatch): string 
  * line-up under "オカメp" once a correction of that artist alone exists.
  */
 function leadArtist(artist: string, artists: readonly string[]): string {
-	let lead = artist
+	// Older keys keep the full credit for search. Group them as music.key does for new ones.
+	let lead = artist.replace(/ (?:feat|ft|featuring) .+$/, "")
 	for (const other of artists) {
 		if (other.length < lead.length && artist.startsWith(`${other} `)) lead = other
 	}
