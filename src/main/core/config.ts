@@ -1,9 +1,9 @@
 import type { AppConfig } from "@shared/config/app-config"
 import { CONFIG_NAME, DEFAULT_CONFIG } from "@shared/config/defaults"
 
+import { logger } from "@main/core/logger"
 import { Conf } from "electron-conf/main"
 import { registerHandler } from "./ipc"
-import { logger } from "./logger"
 
 class ConfigService {
 	private static instance: ConfigService | null = null

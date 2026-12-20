@@ -35,7 +35,7 @@ const RELEASES_URL = "https://github.com/Saicooh/vlc-rpc/releases/latest"
 type Phase = { kind: "idle" } | { kind: "checking" } | { kind: "downloading" }
 
 export class Updater {
-	private mainWindow: BrowserWindow | null = null
+	private notify?: (value: UpdateAvailability) => void
 	private phase: Phase = { kind: "idle" }
 	/**
 	 * The announcement itself, rather than a flag saying it was made. A release
@@ -67,7 +67,9 @@ export class Updater {
 	}
 
 	public setMainWindow(window: BrowserWindow): void {
-		this.mainWindow = window
+		this.bindNotifications((value) => {
+			if (!window.isDestroyed()) window.webContents.send("update:availability", value)
+		})
 
 		window.on("show", () => {
 			this.checkOnOpenedWindow()
@@ -199,7 +201,7 @@ export class Updater {
 	 * A person at the keyboard is the best moment to check, but opening and
 	 * closing the window a few times in a row must not turn into requests.
 	 */
-	private checkOnOpenedWindow(): void {
+	public checkOnOpenedWindow(): void {
 		if (this.clock.now() - this.lastCheckAt < OPEN_WINDOW_GAP_MS) return
 
 		void this.checkForUpdates()
@@ -262,22 +264,11 @@ export class Updater {
 		this.retryTimer = null
 	}
 
-	/** These events now fire for as long as the app runs, so a window that went away must not throw. */
-	private liveWindow(): BrowserWindow | null {
-		const window = this.mainWindow
-		return window === null || window.isDestroyed() ? null : window
+	public bindNotifications(send: (value: UpdateAvailability) => void) {
+		this.notify = send
 	}
-
-	/**
-	 * A push for a renderer that is already listening. One that is not, because
-	 * the release was found before the window finished loading, asks for the
-	 * same value through `getCurrentUpdate`.
-	 */
-	private sendAvailability(): void {
-		const window = this.liveWindow()
-		if (window === null) return
-
-		window.webContents.send("update:availability", this.availability)
+	private sendAvailability() {
+		this.notify?.(this.availability)
 	}
 
 	/** What stands right now, for a renderer that mounted after it was found. */
@@ -366,7 +357,13 @@ export class Updater {
 
 		logger.info("Installing update and restarting")
 		setImmediate(() => {
-			autoUpdater.quitAndInstall(true, true)
+			try {
+				autoUpdater.quitAndInstall(true, true)
+			} catch (error) {
+				const version = this.announcedVersion()
+				if (version !== null) this.setAvailability({ kind: "failed", version })
+				logger.error("Could not launch installer", describeError(error))
+			}
 		})
 	}
 

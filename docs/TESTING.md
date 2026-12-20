@@ -1,13 +1,11 @@
 # Testing
 
 `bun run test` runs the unit and feature suites without VLC, Discord or network access.
-`bun run typecheck` also checks the Electron test code.
+`bun run typecheck` also checks both desktop test harnesses.
 
-On Windows, run `bun run test:e2e` to build the app and test the renderer, preload bridge and main
-process together. Playwright uses the repository's Electron binary, so no browser download is
-needed. Other operating systems skip these flows because published builds target Windows.
+On Windows, run `bun run test:rust` for native tests and `bun run test:e2e` for the Tauri desktop flows. Playwright connects to an isolated WebView2 profile through its temporary debugging port. The native test binary accepts test-only window controls on standard input. The production build omits those controls. Run `bun run test:e2e:electron` to compare the same flows on the previous host.
 
-The four scenarios cover:
+The scenarios cover the following behavior.
 
 - First-run configuration writes VLC's HTTP settings and preserves the local image upload choice
   through setup and an app restart.
@@ -16,10 +14,11 @@ The four scenarios cover:
 - A correction reaches Discord, survives closing the window to the tray, and remains after restart.
 - Hiding a file survives restart; folder exclusions cover subfolders, allow similarly named sibling
   folders and can be removed. The controls support keyboard use, Spanish and 200% zoom.
+- Tray choices reach Discord, and one that cannot be saved leaves the app running.
+- Tagged music, privacy on pause, anime and Unicode titles, and permission checks for episode frames.
+- Artwork bytes, the custom profile button for a cached AniList result, and Spanish episode preferences.
 
-Each test gets a temporary profile, VLC configuration and RPC pipe. The test launcher changes only
-transport addresses and process discovery; the application handlers and renderer run from the
-normal compiled bundle. External fetch requests are rejected, and the tests do not use the
+Each test gets a temporary profile, VLC configuration and RPC pipe. The test build uses local transports and simulated process discovery. The renderer and application rules run from compiled bundles. External fetch requests are rejected, and the tests do not use the
 developer's Discord or VLC settings. Temporary profiles are removed after the app exits.
 
 These flows exercise the compiled app with simulated peers. They do not install NSIS packages,

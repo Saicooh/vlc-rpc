@@ -295,3 +295,12 @@ describe("parse, real corpus from nyaa.si", () => {
 		}
 	})
 })
+
+it("preserves an ideographic title before a season and remembers the original correction key", () => {
+	expect(parse("日本語.S01E03.mkv")).toMatchObject({
+		title: "日本語",
+		legacyTitle: "日",
+		season: 1,
+		episode: 3,
+	})
+})

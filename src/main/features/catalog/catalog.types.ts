@@ -1,5 +1,6 @@
 export interface ParsedVideo {
 	title: string
+	legacyTitle?: string
 	subtitle?: string | undefined
 	season?: number | undefined
 	episode?: number | undefined

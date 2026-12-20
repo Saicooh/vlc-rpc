@@ -569,3 +569,14 @@ describe("Resolver.overrideTargetFor", () => {
 		).toBeNull()
 	})
 })
+
+it("keeps an existing correction saved under a truncated title", async () => {
+	const { cache } = fakeCache()
+	const { provider, calls } = fakeProvider([])
+	const { overrides } = fakeOverrides({ "tv:日|1": videoOverride({ title: "Corrected series" }) })
+	const resolver = new Resolver(cache, provider, overrides)
+	const media = status("日本語.S01E03.mkv")
+	expect(resolver.overrideTargetFor(media)).toMatchObject({ key: "tv:日|1", active: true })
+	expect((await resolver.resolve(media))?.title).toBe("Corrected series")
+	expect(calls.search).toBe(0)
+})

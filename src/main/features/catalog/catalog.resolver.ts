@@ -72,7 +72,7 @@ export class Resolver {
 
 		// Ahead of the cache on purpose: the user already answered this question,
 		// so there is nothing to look up and no provider worth asking.
-		const override = this.overrides.get(key)
+		const override = this.overrides.get(this.correctionKey(parsed))
 		if (override?.kind === "video") {
 			const work = applyOverride(override, parsed)
 			return { ...work, season: parsed.season, episode: parsed.episode }
@@ -123,7 +123,7 @@ export class Resolver {
 			return null
 		}
 
-		const key = catalogKey(parse(videoName, status.playback.duration))
+		const key = this.correctionKey(parse(videoName, status.playback.duration))
 		if (!this.overrides.accepts(key)) {
 			return null
 		}
@@ -154,6 +154,13 @@ export class Resolver {
 			await this.inflight.get(key)?.catch(() => undefined)
 			this.cache.delete(key)
 		}
+	}
+
+	private correctionKey(parsed: ParsedVideo): string {
+		const key = catalogKey(parsed)
+		if (!parsed.legacyTitle || this.overrides.get(key)) return key
+		const old = catalogKey({ ...parsed, title: parsed.legacyTitle })
+		return this.overrides.get(old)?.kind === "video" ? old : key
 	}
 
 	private async resolveUncached(parsed: ParsedVideo, key: string): Promise<CatalogResult | null> {

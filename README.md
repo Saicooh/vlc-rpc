@@ -21,6 +21,8 @@ Show what you are playing in VLC on your Discord profile, with artwork when avai
 
 ## Install and first run
 
+This branch builds the Tauri edition. Published releases may still use Electron. Exit the previous app from its tray menu before trying this version. On first launch it copies your saved preferences, exclusions, caches and corrections to a separate profile.
+
 Download the installer or portable build from [Releases](https://github.com/Saicooh/vlc-rpc/releases). Published builds are for 64-bit Windows 10 and 11.
 
 You also need VLC and the Discord desktop app. In Discord, enable **Settings → Activity Privacy → Display current activity as a status message**. Rich Presence does not work through Discord in a browser.
@@ -62,12 +64,15 @@ Corrections have different scopes: a video correction follows the title parsed f
 
 ## Development
 
-The app uses Electron, React, and TypeScript. Bun 1.4.2 is the package manager.
+The desktop app uses Rust and Tauri v2 with React in WebView2. The presence engine runs the existing TypeScript rules in a private QuickJS context inside the Rust process. It keeps working when the WebView closes. See [the desktop migration notes](docs/TAURI.md) for setup, profile migration and rollback.
+
+Use Windows x64, Bun 1.4.2, Node.js 22.18 or newer, Rust stable and the Visual Studio C++ build tools with the Windows SDK.
 
 ```bash
 bun install
 bun run dev
 bun run test
+bun run test:rust
 bun run test:e2e
 bun run typecheck
 bun run build:win
@@ -75,7 +80,7 @@ bun run build:win
 
 Audio fingerprinting in a local build requires an AcoustID key in `MAIN_VITE_ACOUSTID_KEY`; see [.env.example](.env.example). Without it, that lookup is skipped. See [CONTRIBUTING.md](CONTRIBUTING.md) for code conventions and [docs/CHANGESETS.md](docs/CHANGESETS.md) for changesets.
 
-The Electron flow tests run on Windows with isolated settings and simulated VLC and Discord connections. See [docs/TESTING.md](docs/TESTING.md) for their scope.
+The Tauri flow tests run on Windows with isolated settings and simulated VLC and Discord connections. See [docs/TESTING.md](docs/TESTING.md) for their scope.
 
 ## License and support
 

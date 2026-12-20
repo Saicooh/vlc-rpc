@@ -13,6 +13,10 @@ app.setAppLogsPath(join(root, "logs"))
 // Do not let a developer's open VLC or Syncplay affect the simulated session.
 const execFile = childProcess.execFile
 childProcess.execFile = function (file, ...args) {
+	if (/\b(vlc|fpcalc)\.exe$/i.test(file)) {
+		setImmediate(() => args.at(-1)(new Error("External program disabled for tests"), "", ""))
+		return new childProcess.ChildProcess()
+	}
 	if (file === "tasklist.exe" || file === "pgrep") {
 		setImmediate(() => args.at(-1)(null, "", ""))
 		return new childProcess.ChildProcess()

@@ -180,8 +180,19 @@ export function parse(filename: string, durationSeconds = 0): ParsedVideo {
 		}
 	}
 
+	// The upstream parser can strip all but the first ideograph before
+	// S01E03. Keep the old lookup key for previously saved corrections.
+	const cleaned = cleanTitle(title)
+	const prefix = actualFilename.split(EPISODE_MARKER)[0]?.replace(/[.\s_-]+$/, "") ?? ""
+	const restore =
+		season !== undefined &&
+		/^\p{Script=Han}+$/u.test(prefix) &&
+		prefix.startsWith(cleaned) &&
+		cleaned.length > 0 &&
+		cleaned !== prefix
 	return {
-		title: cleanTitle(title),
+		title: restore ? prefix : cleaned,
+		...(restore ? { legacyTitle: cleaned } : {}),
 		subtitle: extractEpisodeSubtitle(actualFilename),
 		season,
 		episode,

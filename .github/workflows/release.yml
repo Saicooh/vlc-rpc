@@ -69,7 +69,13 @@ jobs:
           if ($existing) { throw "Tag $env:RELEASE_TAG already exists. Add a changeset for a new version." }
         shell: pwsh
 
-      - name: Test Electron flows
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Test Rust host and profile migration
+        run: bun run test:rust
+
+      - name: Test Tauri and WebView2 flows
         run: bun run test:e2e
 
       - name: Build Windows binaries
@@ -109,9 +115,7 @@ jobs:
             --title "VLC Discord RP $env:RELEASE_TAG" `
             --notes "See [CHANGELOG.md](https://github.com/Saicooh/vlc-rpc/blob/main/CHANGELOG.md) for detailed changes." `
             "dist/vlc-rpc-$env:RELEASE_VERSION-setup.exe" `
-            "dist/vlc-rpc-$env:RELEASE_VERSION-setup.exe.blockmap" `
-            "dist/vlc-rpc-$env:RELEASE_VERSION-portable.exe" `
-            dist/latest.yml
+            "dist/vlc-rpc-$env:RELEASE_VERSION-portable.exe"
           if ($LASTEXITCODE -ne 0) { throw "Release upload failed; any draft stays unpublished." }
         shell: pwsh
 

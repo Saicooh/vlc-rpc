@@ -1,9 +1,13 @@
+import { type ChildProcess, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { once } from "node:events"
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer as httpServer } from "node:http"
 import { type Socket, createServer as ipcServer } from "node:net"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { type Browser, chromium } from "@playwright/test"
 import { type ElectronApplication, type Page, _electron, test as base } from "@playwright/test"
 import type { AppConfig } from "@shared/config/app-config"
 
@@ -14,7 +18,106 @@ interface RpcMessage {
 }
 
 export class Session {
-	app!: ElectronApplication
+	private app!: ElectronApplication
+	private launchedAt = 0
+	firstActivityMs?: number
+	private native?: ChildProcess
+	private browser?: Browser
+	private readonly tauri = process.env.VLC_RPC_DESKTOP === "tauri"
+
+	private async attach() {
+		const portFile = join(this.root, "profile/WebView2/EBWebView/DevToolsActivePort")
+		let error: unknown
+		for (let i = 0; i < 120; i++) {
+			if (this.native?.exitCode !== null) break
+			try {
+				const port = Number((await readFile(portFile, "utf8")).split("\n")[0])
+				const endpoint = `http://127.0.0.1:${port}`
+				const browser = await chromium.connectOverCDP(endpoint, { timeout: 1500 })
+				this.browser = browser
+				const context = browser.contexts()[0]
+				if (!context) throw new Error("Missing WebView2 context")
+				const page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: 2000 }))
+				await page.waitForFunction(() => Boolean(window.api?.vlc), undefined, { timeout: 5000 })
+				await page.waitForLoadState("domcontentloaded", { timeout: 3000 })
+				page.on("pageerror", (err) => console.error("WebView2:", err.message))
+				this.page = page
+				return
+			} catch (reason) {
+				error = reason
+				await delay(100)
+			}
+		}
+		const log = await readFile(join(this.root, "profile/desktop.log"), "utf8").catch(() => "")
+		throw new Error(
+			`WebView2 did not start. Exit ${this.native?.exitCode} ${error} ${log.slice(-1500)}`,
+		)
+	}
+	async zoom(factor: number) {
+		if (!this.tauri)
+			return this.app.evaluate(
+				({ BrowserWindow }, value) =>
+					BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(value),
+				factor,
+			)
+		const before = await this.page.evaluate(() => window.innerWidth)
+		this.native?.stdin?.write(factor === 2 ? "zoom-in\n" : "zoom-out\n")
+		await this.page.waitForFunction((width) => window.innerWidth !== width, before)
+	}
+	async capture() {
+		if (this.tauri) return this.page.screenshot()
+		const data = await this.app.evaluate(async ({ BrowserWindow }) => {
+			const window = BrowserWindow.getAllWindows()[0]
+			if (!window) throw new Error("Missing Electron window")
+			return (await window.webContents.capturePage()).toPNG().toString("base64")
+		})
+		return Buffer.from(data, "base64")
+	}
+	async visible() {
+		if (this.tauri) return this.page.evaluate(() => window.api.app.isVisible())
+		return this.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible())
+	}
+	async windowCount() {
+		if (this.tauri) return this.page.isClosed() ? 0 : 1
+		return this.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+	}
+	exitCode() {
+		return this.tauri ? this.native?.exitCode : this.app.process().exitCode
+	}
+	async show(recreate = false) {
+		if (this.tauri) {
+			this.native?.stdin?.write("show\n")
+			if (recreate) await this.attach()
+			return
+		}
+		const reopened = recreate ? this.app.waitForEvent("window") : null
+		await this.app.evaluate(({ app }) => app.emit("activate"))
+		if (reopened) this.page = await reopened
+	}
+	/** The tray menu is native, so the test build takes its clicks on stdin. */
+	clickTray(id: string) {
+		this.native?.stdin?.write(`menu ${id}\n`)
+	}
+	/** A read-only file makes every attempt to save the settings fail. */
+	async lockConfig(locked: boolean) {
+		await chmod(join(this.root, "profile/vlc-rpc-config.json"), locked ? 0o444 : 0o666)
+	}
+	async log() {
+		return readFile(join(this.root, "profile/desktop.log"), "utf8")
+	}
+	private async close() {
+		if (!this.tauri) return this.app?.close()
+		const child = this.native
+		if (child && child.exitCode === null) {
+			const closed = once(child, "exit")
+			child.stdin?.end("exit\n")
+			const timeout = setTimeout(() => child.kill(), 4000)
+			await closed
+			clearTimeout(timeout)
+		}
+		await this.browser?.close().catch(() => {})
+	}
+
 	page!: Page
 	discordOnline = true
 	readonly commands: RpcMessage[] = []
@@ -24,7 +127,29 @@ export class Session {
 	private root = ""
 	private rawStatus = ""
 	private playlist = ""
+	async seedAnime() {
+		const work = {
+			title: "Anime Demo",
+			poster: this.coverUrl,
+			mediaKind: "tv",
+			sourceUrl: "https://anilist.co/anime/123",
+			sourceName: "AniList",
+		}
+		const entry = { status: "resolved", version: 3, work, lastAccessedAt: Date.now() }
+		await writeFile(
+			join(this.root, "profile/catalog-cache.json"),
+			JSON.stringify({ entries: { "tv:Anime Demo|1": entry } }),
+		)
+	}
+	get coverUrl() {
+		return `http://localhost:${this.port}/cover.png`
+	}
 	private readonly vlc = httpServer((request, response) => {
+		if (request.url === "/cover.png") {
+			response.setHeader("Content-Type", "image/png")
+			response.end(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]))
+			return
+		}
 		if (request.headers.authorization !== `Basic ${Buffer.from(":e2e").toString("base64")}`) {
 			response.writeHead(401)
 			response.end()
@@ -62,7 +187,11 @@ export class Session {
 								nonce: message.nonce,
 								data: { ...message.args?.activity, name: "VLC Discord RP" },
 							}
-				if (opcode === 1) this.commands.push(message)
+				if (opcode === 1) {
+					this.commands.push(message)
+					if (message.args?.activity?.details && !this.firstActivityMs)
+						this.firstActivityMs = Math.round(performance.now() - this.launchedAt)
+				}
 				const payload = Buffer.from(JSON.stringify(reply))
 				const header = Buffer.alloc(8)
 				header.writeUInt32LE(1, 0)
@@ -72,7 +201,10 @@ export class Session {
 		})
 	})
 
-	async start(firstRun: boolean): Promise<void> {
+	get pid() {
+		return this.native?.pid
+	}
+	async start(firstRun: boolean, trayOnly = false): Promise<void> {
 		this.root = await mkdtemp(join(tmpdir(), "vlc-rpc-e2e-"))
 		await mkdir(join(this.root, "profile"))
 		await mkdir(join(this.root, "vlc"))
@@ -98,16 +230,37 @@ export class Session {
 			join(this.root, "vlc/vlcrc"),
 			`[core]\nextraintf=http\nhttp-port=${this.port}\nhttp-password=e2e\n`,
 		)
-		await this.launch()
+		await this.launch(trayOnly)
 	}
 
-	private async launch(): Promise<void> {
+	private async launch(trayOnly = false): Promise<void> {
 		const env = Object.fromEntries(
 			Object.entries(process.env).filter(
 				(entry): entry is [string, string] =>
 					entry[1] !== undefined && entry[0] !== "ELECTRON_RUN_AS_NODE",
 			),
 		)
+		if (this.tauri) {
+			this.launchedAt = performance.now()
+			this.native = spawn(
+				resolve(process.env.VLC_RPC_E2E_BINARY ?? "src-tauri/target/debug/vlc-rpc.exe"),
+				trayOnly ? ["--start-minimized"] : [],
+				{
+					env: {
+						...env,
+						APPDATA: this.root,
+						VLC_RPC_E2E_ROOT: this.root,
+						VLC_RPC_E2E_PIPE: this.pipe,
+						VLC_RPC_E2E_PORT: String(this.port),
+						WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=0",
+					},
+					stdio: ["pipe", "inherit", "inherit"],
+					windowsHide: true,
+				},
+			)
+			if (!trayOnly) await this.attach()
+			return
+		}
 		this.app = await _electron.launch({
 			args: [resolve("tests/e2e/launch.cjs")],
 			env: {
@@ -123,8 +276,26 @@ export class Session {
 	}
 
 	async restart(): Promise<void> {
-		await this.app.close()
+		await this.close()
 		await this.launch()
+	}
+
+	async playFixture(name: "audio-tagged-no-art" | "video-tv-show" | "video-anime" | "paused") {
+		const dir = resolve("src/main/features/vlc/__fixtures__")
+		const raw = JSON.parse(await readFile(join(dir, `${name}.status.json`), "utf8"))
+		raw.currentplid = Number(JSON.parse(this.rawStatus).currentplid) + 1
+		this.rawStatus = JSON.stringify(raw)
+		const filename = raw.information.category.meta.filename
+		this.playlist = JSON.stringify({
+			children: [
+				{
+					id: String(raw.currentplid),
+					name: filename,
+					uri: `file:///C:/Series/${encodeURIComponent(filename)}`,
+					current: "current",
+				},
+			],
+		})
 	}
 
 	playFile(uri: string): void {
@@ -158,7 +329,7 @@ export class Session {
 
 	async stop(): Promise<void> {
 		try {
-			await this.app?.close()
+			await this.close()
 		} finally {
 			for (const socket of this.sockets) socket.destroy()
 			this.vlc.closeAllConnections()

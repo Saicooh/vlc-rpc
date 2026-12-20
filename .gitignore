@@ -38,3 +38,6 @@ electron.vite.config.*.mjs
 
 # Bun writes the text lockfile; a CI with an older bun leaves this one behind.
 bun.lockb
+
+/src-tauri/target/
+/src-tauri/gen/

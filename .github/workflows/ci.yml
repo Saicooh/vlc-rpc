@@ -59,14 +59,20 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bun run build:win
 
-      - name: Test Electron flows
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Test Rust host and profile migration
+        run: bun run test:rust
+
+      - name: Test Tauri and WebView2 flows
         run: bun run test:e2e
 
-      - name: Upload Electron test failures
+      - name: Upload desktop test failures
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: Electron-Test-Failures
+          name: Desktop-Test-Failures
           path: test-results/
           if-no-files-found: ignore
 
@@ -78,5 +84,3 @@ jobs:
             dist/*-portable.exe
             dist/*.exe
             dist/*.zip
-            dist/*.yml
-            dist/*.blockmap
