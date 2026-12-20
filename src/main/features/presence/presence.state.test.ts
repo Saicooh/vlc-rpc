@@ -665,6 +665,30 @@ describe.each([{ state: "playing" as const }, { state: "paused" as const }])(
 			expect(resolve).toHaveBeenCalledTimes(1)
 		})
 
+		it("falls back from a broken episode image to the poster, then the VLC logo", async () => {
+			config.current = { ...BASE_CONFIG, showEpisodeThumbnails: true }
+			const frame = "https://files.catbox.moe/frame.jpg"
+			const service = videoService(
+				{ ...SERIES, poster: POSTER },
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				{ resolve: async () => frame },
+			)
+			const video = videoStatus("Breaking.Bad.S02E05.mkv", state)
+			const original = await service.getDiscordPresence(video, timeline)
+			expect(original?.large_image).toBe(frame)
+			expect(await service.getDiscordPresence(video, timeline, (url) => url !== frame)).toEqual({
+				...original,
+				large_image: POSTER,
+			})
+			expect(await service.getDiscordPresence(video, timeline, () => false)).toEqual({
+				...original,
+				large_image: BASE_CONFIG.largeImage,
+			})
+		})
+
 		it("keeps the fallback rather than a path Discord cannot read", async () => {
 			const presence = await videoService(FILM).getDiscordPresence(
 				videoStatus("The Matrix (1999).mkv", state, LOCAL_VIDEO_ARTWORK),

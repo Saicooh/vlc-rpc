@@ -76,12 +76,6 @@ export class Uploader {
 			retentionHours: null,
 		},
 		{
-			name: "catbox.moe",
-			upload: this.uploadToCatbox.bind(this),
-			maxFileSize: 200 * 1024 * 1024,
-			retentionHours: null,
-		},
-		{
 			name: "litterbox.catbox.moe",
 			upload: this.uploadToLitterbox.bind(this),
 			maxFileSize: 1024 * 1024 * 1024,
@@ -231,27 +225,6 @@ export class Uploader {
 		formData.append("file", image, filename)
 
 		const response = await fetch("https://x0.at/", {
-			method: "POST",
-			body: formData,
-			headers: {
-				"User-Agent": this.userAgent,
-			},
-			signal,
-		})
-
-		requireOk(response)
-
-		const result = await response.text()
-		return result.trim().startsWith("http") ? result.trim() : null
-	}
-
-	private async uploadToCatbox({ image, filename, signal }: UploadRequest): Promise<string | null> {
-		const formData = new FormData()
-
-		formData.append("reqtype", "fileupload")
-		formData.append("fileToUpload", image, filename)
-
-		const response = await fetch("https://catbox.moe/user/api.php", {
 			method: "POST",
 			body: formData,
 			headers: {
@@ -429,10 +402,11 @@ export class Uploader {
 		const processedBy = metadata["X-PROCESSED-BY"] || null
 		const expiryDateStr = metadata["X-EXPIRY-DATE"]
 
-		// Urls an older version stored that never served the image, or no longer
-		// do: tempfile.org /download is blocked, and uguu.se is gone.
+		// Discord's proxy returns 502 for files.catbox.moe even when the original
+		// JPEG loads locally. Discard those cached links along with other dead hosts.
 		let isExpired =
-			imageUrl !== null && /tempfile\.org\/.+\/download$|[/.]uguu\.se\//.test(imageUrl)
+			imageUrl !== null &&
+			/^https?:\/\/files\.catbox\.moe\/|tempfile\.org\/.+\/download$|[/.]uguu\.se\//i.test(imageUrl)
 		if (!isExpired && expiryDateStr) {
 			try {
 				const expiryDate = new Date(expiryDateStr)

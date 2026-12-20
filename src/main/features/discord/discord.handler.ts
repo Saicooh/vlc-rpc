@@ -11,6 +11,7 @@ import type { Client as VlcClient } from "@main/features/vlc"
 import type { LastSentPresence, PresenceClearReason } from "@shared/presence/presence.types"
 import type { VlcStatus } from "@shared/vlc/vlc.types"
 import type { Client as DiscordClient } from "./discord.client"
+import { DiscordImages } from "./discord.images"
 
 const ARTWORK_RETRY_MS = 30_000
 const EPISODE_RETRY_MS = 5 * 60_000
@@ -32,6 +33,7 @@ export class DiscordRpcHandler {
 	private desiredKey: string | null = null
 	private revision = 0
 	private readonly timeline: Timeline
+	private readonly images: DiscordImages
 	private lastSentKey: string | null = null
 	private wasConnected = false
 	private presenceCleared = false
@@ -47,6 +49,7 @@ export class DiscordRpcHandler {
 		private readonly privacy?: Pick<PrivacyService, "isExcluded">,
 	) {
 		this.timeline = new Timeline(clock)
+		this.images = new DiscordImages(clock)
 		this.registerHandlers()
 	}
 
@@ -57,6 +60,7 @@ export class DiscordRpcHandler {
 	 * corrected two minutes into an episode would otherwise wait for the next one.
 	 */
 	public forceNextUpdate(): void {
+		this.images.cancel()
 		this.lastSentKey = null
 		this.desiredKey = null
 		this.revision++
@@ -193,6 +197,7 @@ export class DiscordRpcHandler {
 
 	private setDesiredKey(key: string): void {
 		if (this.desiredKey !== key) {
+			this.images.cancel()
 			this.desiredKey = key
 			this.revision++
 		}
@@ -265,7 +270,11 @@ export class DiscordRpcHandler {
 				return await this.pendingUpdate.promise
 			}
 			const update = (async () => {
-				const presenceData = await this.presence.getDiscordPresence(vlcStatus, window)
+				const presenceData = await this.presence.getDiscordPresence(
+					vlcStatus,
+					window,
+					this.images.allowed,
+				)
 				if (revision !== this.revision) return false
 				if (await this.privacy?.isExcluded(vlcStatus)) return this.pushClear("content-excluded")
 				// A lookup started under the old choice must not put local artwork back after an opt-out.
@@ -319,6 +328,9 @@ export class DiscordRpcHandler {
 							sentAt: this.clock.now(),
 							applicationName: this.discord.applicationName(),
 						}
+						if (presenceData.large_image !== configService.get("largeImage")) {
+							void this.checkImage(presenceData.large_image, revision)
+						}
 					}
 					return sent
 				})
@@ -333,6 +345,17 @@ export class DiscordRpcHandler {
 			logger.error(`Error updating Discord presence: ${error}`)
 			return false
 		}
+	}
+
+	// Leave the publish queue free for privacy clears. The next poll rechecks
+	// playback and exclusions before choosing another image for this item.
+	private async checkImage(source: string | undefined, revision: number): Promise<void> {
+		const ok = await this.images.verify(source, this.discord.largeImageAsset)
+		if (ok || revision !== this.revision) return
+		logger.warn("Discord could not serve the large image, trying the next cover")
+		// Discord can keep the broken icon when only the image changes. Remove
+		// the old card before the next poll publishes the replacement.
+		await this.pushClear("artwork-retry")
 	}
 
 	/**

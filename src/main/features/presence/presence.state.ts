@@ -1,4 +1,5 @@
 import { configService } from "@main/core/config"
+import { isHttpUrl } from "@main/core/image"
 import { logger } from "@main/core/logger"
 import type { Resolver as ArtworkResolver } from "@main/features/artwork"
 import type {
@@ -54,25 +55,19 @@ function firstNonEmpty(...values: (string | undefined)[]): string | undefined {
 	return values.find((value) => value !== undefined && value !== "")
 }
 
-// Discord fetches the large image itself, so a path only this machine can read
-// draws nothing at all, where the fallback it replaced would have drawn something.
-function reachableByDiscord(candidate: string | null | undefined): boolean {
-	if (!candidate) {
-		return false
-	}
+type ImageAllowed = (url: string) => boolean
 
-	try {
-		const { protocol } = new URL(candidate)
-		return protocol === "http:" || protocol === "https:"
-	} catch {
-		return false
+// Keep the same preference order while playing and paused, skipping URLs
+// Discord's proxy already failed to load.
+function largeImageFor(
+	fallback: string,
+	allowed: ImageAllowed,
+	...candidates: (string | null | undefined)[]
+): string {
+	for (const url of candidates) {
+		if (isHttpUrl(url) && allowed(url)) return url
 	}
-}
-
-// The one gate for the image key, candidates in falling order of preference, so
-// playing and paused cannot disagree about what Discord is allowed to be handed.
-function largeImageFor(fallback: string, ...candidates: (string | null | undefined)[]): string {
-	return candidates.find(reachableByDiscord) ?? fallback
+	return fallback
 }
 
 interface PresenceLines {
@@ -251,6 +246,7 @@ abstract class MediaState {
 	public abstract updatePresence(
 		mediaInfo: VlcStatus | null,
 		window: TimelineWindow,
+		imageAllowed: ImageAllowed,
 	): Promise<DiscordPresenceData | null>
 }
 
@@ -292,6 +288,7 @@ class PlayingState extends MediaState {
 	public async updatePresence(
 		mediaInfo: VlcStatus | null,
 		window: TimelineWindow,
+		imageAllowed: ImageAllowed,
 	): Promise<DiscordPresenceData | null> {
 		if (!mediaInfo) {
 			return null
@@ -372,6 +369,7 @@ class PlayingState extends MediaState {
 
 		const largeImage = largeImageFor(
 			config.largeImage,
+			imageAllowed,
 			cover,
 			localCover?.kind === "published" ? localCover.url : null,
 			episodeThumbnail,
@@ -436,6 +434,7 @@ class PausedState extends MediaState {
 	public async updatePresence(
 		mediaInfo: VlcStatus | null,
 		_window: TimelineWindow,
+		imageAllowed: ImageAllowed,
 	): Promise<DiscordPresenceData | null> {
 		if (!mediaInfo) {
 			return null
@@ -512,6 +511,7 @@ class PausedState extends MediaState {
 
 		const largeImage = largeImageFor(
 			config.largeImage,
+			imageAllowed,
 			cover,
 			localCover?.kind === "published" ? localCover.url : null,
 			episodeThumbnail,
@@ -610,22 +610,12 @@ export class Service {
 	public async getDiscordPresence(
 		vlcStatus: VlcStatus | null,
 		window: TimelineWindow,
+		imageAllowed: ImageAllowed = () => true,
 	): Promise<DiscordPresenceData | null> {
-		if (!vlcStatus) {
-			return this.states.noStatus.updatePresence(null, window)
+		let state = vlcStatus ? this.states.stopped : this.states.noStatus
+		if (vlcStatus?.active && (vlcStatus.status === "playing" || vlcStatus.status === "paused")) {
+			state = this.states[vlcStatus.status]
 		}
-
-		if (!vlcStatus.active) {
-			return this.states.stopped.updatePresence(vlcStatus, window)
-		}
-
-		switch (vlcStatus.status) {
-			case "playing":
-				return this.states.playing.updatePresence(vlcStatus, window)
-			case "paused":
-				return this.states.paused.updatePresence(vlcStatus, window)
-			default:
-				return this.states.stopped.updatePresence(vlcStatus, window)
-		}
+		return state.updatePresence(vlcStatus, window, imageAllowed)
 	}
 }

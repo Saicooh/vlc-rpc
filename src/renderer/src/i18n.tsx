@@ -159,6 +159,7 @@ const ES: Record<string, string> = {
 	"VLC has nothing playing": "VLC no está reproduciendo nada",
 	"Activity is hidden while VLC is paused": "La actividad está oculta mientras VLC está pausado",
 	"Presence updates are stopped": "Las actualizaciones de actividad están detenidas",
+	"Trying another cover for Discord": "Probando otra portada para Discord",
 	"What VLC reports": "Datos de VLC",
 	"VLC is not connected": "VLC no está conectado",
 	File: "Archivo",

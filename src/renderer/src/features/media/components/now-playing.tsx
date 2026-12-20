@@ -8,9 +8,8 @@ import { useLastPresence } from "../hooks/use-last-presence"
 import { usePresenceArtwork } from "../hooks/use-presence-artwork"
 import { presenceContent } from "../presence.mapper"
 
-// Four different facts, and the user acts on each of them differently, so they
-// are never folded into one empty state.
 const CLEARED_BECAUSE: Record<PresenceClearReason, string> = {
+	"artwork-retry": "Trying another cover for Discord",
 	"content-excluded": "This content is hidden from Discord",
 	"rpc-disabled": "Rich Presence is turned off",
 	"vlc-unavailable": "VLC is not reachable",

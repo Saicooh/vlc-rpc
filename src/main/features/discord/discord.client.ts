@@ -10,6 +10,8 @@ import {
 	StatusDisplayType,
 } from "@xhayper/discord-rpc"
 
+type RegisteredActivity = SetActivityResponse & { assets?: { large_image?: unknown } }
+
 // Discord rejects single-character RPC text; invisible padding preserves the visible title.
 function rpcText(text: string): string {
 	return text.length === 1 ? `${text}\u200b` : text
@@ -27,6 +29,7 @@ export class Client {
 	private readonly maxReconnectDelay = 60_000
 	private closeRevision = 0
 	private appName: string | null = null
+	private largeAsset: string | undefined
 
 	constructor(private readonly clock: Clock) {
 		logger.info("Discord RPC service initialized")
@@ -93,6 +96,11 @@ export class Client {
 	 */
 	public applicationName(): string | null {
 		return this.appName
+	}
+
+	/** Discord replaces an external image URL with its own media proxy path. */
+	public get largeImageAsset(): string | undefined {
+		return this.largeAsset
 	}
 
 	public connect(): Promise<boolean> {
@@ -325,8 +333,10 @@ export class Client {
 				activity.type = 0
 			}
 
-			const drawn: SetActivityResponse | undefined = await rpc.user.setActivity(activity)
+			const drawn: RegisteredActivity | undefined = await rpc.user.setActivity(activity)
 			if (this.rpc !== rpc) return false
+			const asset = drawn?.assets?.large_image
+			this.largeAsset = typeof asset === "string" ? asset : undefined
 
 			// Discord answers with the activity as it registered it, and its name is the
 			// header line. When the arrangement names nothing, that name is whatever this

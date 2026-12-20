@@ -71,6 +71,20 @@ afterEach(() => {
 })
 
 describe("Discord connection cleanup", () => {
+	it("exposes only the large asset Discord registered for the current activity", async () => {
+		const client = new Client({ now: () => Date.now() })
+		await client.connect()
+		const rpc = fakes.instances[0] as FakeRpc
+		const asset = "mp:external/key/https/example.test/episode.jpg"
+		rpc.user.setActivity.mockResolvedValueOnce({ assets: { large_image: asset } })
+		expect(await client.update({ large_image: "https://example.test/episode.jpg" })).toBe(true)
+		expect(client.largeImageAsset).toBe(asset)
+		rpc.user.setActivity.mockResolvedValueOnce({ name: "VLC" })
+		expect(await client.update({ details: "Next track" })).toBe(true)
+		expect(client.largeImageAsset).toBeUndefined()
+		await client.close()
+	})
+
 	it("keeps a healthy connection when Discord refuses an activity", async () => {
 		vi.useFakeTimers()
 		const client = new Client({ now: () => Date.now() })

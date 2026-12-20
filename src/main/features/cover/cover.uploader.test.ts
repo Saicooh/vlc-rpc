@@ -17,19 +17,11 @@ vi.mock("@main/core/logger", () => ({
 
 import { Uploader } from "./cover.uploader"
 
-const EVERY_HOST = [
-	"catbox.moe",
-	"freeimage.host",
-	"imglink.cc",
-	"litterbox.catbox.moe",
-	"tempfile.org",
-	"x0.at",
-]
+const EVERY_HOST = ["freeimage.host", "imglink.cc", "litterbox.catbox.moe", "tempfile.org", "x0.at"]
 
 /** What each host answers when the upload succeeds, in that host's own shape. */
 const OK_BODY: Record<string, unknown> = {
 	"x0.at": "https://x0.at/raced.jpg",
-	"catbox.moe": "https://files.catbox.moe/raced.jpg",
 	"litterbox.catbox.moe": "https://litter.catbox.moe/raced.jpg",
 	"freeimage.host": "https://iili.io/raced.jpg",
 	"imglink.cc": { images: [{ url: "https://imglink.cc/cdn/raced.png" }] },
@@ -39,7 +31,6 @@ const OK_BODY: Record<string, unknown> = {
 /** The url uploadImage should report once that host wins. */
 const OK_URL: Record<string, string> = {
 	"x0.at": "https://x0.at/raced.jpg",
-	"catbox.moe": "https://files.catbox.moe/raced.jpg",
 	"litterbox.catbox.moe": "https://litter.catbox.moe/raced.jpg",
 	"freeimage.host": "https://iili.io/raced.jpg",
 	"imglink.cc": "https://imglink.cc/cdn/raced.png",
@@ -207,7 +198,7 @@ describe("Uploader race", () => {
 
 		await new Uploader().uploadImage(artwork(), "cover.jpg")
 
-		// The five hosts that never answer would have stalled a sequential walk
+		// The hosts that never answer would have stalled a sequential walk.
 		expect(entrants.map((entrant) => entrant.host).sort()).toEqual(EVERY_HOST)
 	})
 
@@ -248,12 +239,12 @@ describe("Uploader race", () => {
 		expect(url).not.toBeNull()
 		expect(entrants).toHaveLength(EVERY_HOST.length)
 		expect(entrants.at(-1)?.aborts).toBe(0)
-		expect(entrants.slice(0, -1).map((entrant) => entrant.aborts)).toEqual([1, 1, 1, 1, 1])
+		expect(entrants.slice(0, -1).every((entrant) => entrant.aborts === 1)).toBe(true)
 	})
 
 	it("does not let a non-ok status win, and leaves the other services running", async () => {
 		stubRace((host) => {
-			if (host === "catbox.moe") {
+			if (host === "freeimage.host") {
 				return { kind: "status", status: 500, delayMs: 0 }
 			}
 			if (host === "litterbox.catbox.moe") {
@@ -264,7 +255,6 @@ describe("Uploader race", () => {
 
 		const url = (await new Uploader().uploadImage(artwork(), "cover.jpg"))?.url ?? null
 
-		// litterbox.catbox.moe could only answer because catbox.moe failing left it alone
 		expect(url).toBe(OK_URL["litterbox.catbox.moe"])
 	})
 
@@ -344,7 +334,6 @@ describe("Uploader race", () => {
 
 describe("Uploaded cover lifetime", () => {
 	it.each([
-		["catbox.moe", 168],
 		["freeimage.host", 168],
 		["imglink.cc", 168],
 		["litterbox.catbox.moe", 72],
@@ -361,7 +350,8 @@ describe("Uploaded cover lifetime", () => {
 		["https://tempfile.org/AbC123/download", true],
 		["https://a.uguu.se/xyz.jpg", true],
 		["https://tempfile.org/AbC123/preview", false],
-		["https://files.catbox.moe/abc.jpg", false],
+		["https://files.catbox.moe/abc.jpg", true],
+		["https://litter.catbox.moe/abc.jpg", false],
 	])("treats a stored %s as expired: %s", (url, expired) => {
 		const future = new Date(Date.now() + 3600 * 1000).toISOString()
 

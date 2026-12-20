@@ -59,6 +59,7 @@ vi.mock("electron-conf/main", () => ({
 
 afterEach(() => {
 	vi.useRealTimers()
+	vi.unstubAllGlobals()
 	mockPresenceUpdateInterval.value = 1500
 	mockHideWhenPaused.value = false
 	mockSpanishTitles.value = false
@@ -145,6 +146,96 @@ function fakePresence(data: DiscordPresenceData | null = PRESENCE) {
 }
 
 describe("DiscordRpcHandler update loop", () => {
+	it("replaces a frame that Discord accepted but cannot serve, even without a VLC change", async () => {
+		vi.useFakeTimers()
+		const discord = fakeDiscord()
+		const frame = "https://files.catbox.moe/frame.jpg"
+		const poster = "https://catalog.test/poster.jpg"
+		const current = status({ mediaType: "video", media: { title: "Show", episodeTitle: "Title" } })
+		const sent: string[] = []
+		vi.spyOn(discord.client, "update").mockImplementation(async ({ large_image }) => {
+			if (!large_image) throw new Error("Missing cover")
+			sent.push(large_image)
+			Object.assign(discord.client, {
+				largeImageAsset: large_image.replace("https://", "mp:external/hash/https/"),
+			})
+			return true
+		})
+		const fetchImage = vi.fn(async (url: string) =>
+			url.endsWith("frame.jpg?width=128&height=128")
+				? new Response(null, { status: 502 })
+				: new Response("poster", { headers: { "content-type": "image/jpeg" } }),
+		)
+		vi.stubGlobal("fetch", fetchImage)
+		const presence = {
+			getDiscordPresence: async (
+				_status: VlcStatus,
+				_window: unknown,
+				allowed: (url: string) => boolean,
+			) => ({
+				large_image: [frame, poster].find(allowed) ?? "vlc_logo",
+			}),
+		} as unknown as PresenceService
+		const handler = new DiscordRpcHandler(
+			discord.client,
+			fakeVlc(() => current),
+			presence,
+			new FakeClock(),
+		)
+		handler.startUpdateLoop()
+		await vi.advanceTimersByTimeAsync(1000)
+		expect(sent).toEqual([frame])
+		expect(discord.calls.clear).toBe(1)
+		expect(handler.getLastPresence()).toEqual({ kind: "cleared", reason: "artwork-retry" })
+		await vi.advanceTimersByTimeAsync(5000)
+		expect(sent).toEqual([frame, poster])
+		expect(discord.calls.clear).toBe(1)
+		expect(fetchImage).toHaveBeenCalledTimes(3)
+		expect(fetchImage.mock.calls[0]?.[0]).toBe(
+			"https://media.discordapp.net/external/hash/https/files.catbox.moe/frame.jpg?width=128&height=128",
+		)
+		expect(handler.getLastPresence()).toMatchObject({
+			kind: "sent",
+			presence: { large_image: poster },
+		})
+		handler.stopUpdateLoop()
+	})
+
+	it("clears immediately and cancels image checks when the file becomes excluded", async () => {
+		vi.useFakeTimers()
+		let excluded = false
+		const discord = fakeDiscord()
+		Object.assign(discord.client, {
+			largeImageAsset: "mp:external/key/https/example.test/frame.jpg",
+		})
+		const fetchImage = vi.fn(
+			(_url: string, { signal }: RequestInit) =>
+				new Promise((_resolve, reject) =>
+					signal?.addEventListener("abort", () => reject(new Error("aborted"))),
+				),
+		)
+		vi.stubGlobal("fetch", fetchImage)
+		const handler = new DiscordRpcHandler(
+			discord.client,
+			fakeVlc(() => status()),
+			fakePresence({ large_image: "https://example.test/frame.jpg" }),
+			new FakeClock(),
+			{ isExcluded: async () => excluded },
+		)
+		handler.startUpdateLoop()
+		await vi.advanceTimersByTimeAsync(0)
+		expect(fetchImage).toHaveBeenCalledOnce()
+		excluded = true
+		await handler.refreshPrivacy()
+		expect(fetchImage.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+		expect(discord.calls.clear).toBe(1)
+		await vi.advanceTimersByTimeAsync(6000)
+		expect(discord.calls.update).toBe(1)
+		expect(fetchImage).toHaveBeenCalledOnce()
+		expect(handler.getLastPresence()).toEqual({ kind: "cleared", reason: "content-excluded" })
+		handler.stopUpdateLoop()
+	})
+
 	it("discards a VLC status read that finishes after the loop is stopped", async () => {
 		vi.useFakeTimers()
 		let finish!: (value: VlcStatus) => void

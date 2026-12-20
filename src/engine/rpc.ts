@@ -30,7 +30,7 @@ export class Client {
 	user = {
 		clearActivity: () => request("activity", [null]),
 		setActivity: (value: SetActivity) =>
-			request("activity", [
+			request<{ name?: unknown; assets?: { large_image?: unknown } } | null>("activity", [
 				{
 					type: value.type,
 					name: value.name,
