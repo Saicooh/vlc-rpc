@@ -2,37 +2,77 @@
 
 ## 6.0.0
 
-### Major Changes
+VLC Discord RP 6.0.0 moves the Windows app from Electron to **Rust and Tauri v2**. Discord activity keeps updating with the window closed. This release also fixes broken episode thumbnails and makes it easier to correct artwork across an album.
 
-- d862c27: VLC Discord RP is now a Rust and Tauri v2 app. It does everything the Electron version did and uses a fraction of the resources.
+### Download for Windows 10 and 11 (x64)
 
-  |                                   | 5.3.1 (Electron) | 6.0.0 (Rust) |             |
-  | --------------------------------- | ---------------- | ------------ | ----------- |
-  | Installer download                | 118 MB           | 4 MB         | 28x smaller |
-  | Installed size                    | 401 MB           | 11 MB        | 37x smaller |
-  | Memory in the tray, playing       | 114 MB           | 6 MB         | 19x less    |
-  | Memory with the window open       | 113 MB           | 70 MB        | 1.6x less   |
-  | Processor in the tray, playing    | 1.6% of a core   | 0.07%        | 22x less    |
-  | Processor in the tray, VLC closed | 0.5% of a core   | 0.05%        | 11x less    |
-  | Processor with the window open    | 30% of a core    | 0.8%         | 35x less    |
-  | Launch to first Discord activity  | 0.50 s           | 0.31 s       | 1.6x faster |
-  | Reopen the window from the tray   | 0.01 s           | 0.28 s       | slower      |
+| File | When to choose it |
+| --- | --- |
+| [Installer](https://github.com/Saicooh/vlc-rpc/releases/download/v6.0.0/vlc-rpc-6.0.0-setup.exe) | Install the app, enable startup with Windows and receive in-app updates. Setup can download the WebView2 Runtime if needed. |
+| [Portable EXE](https://github.com/Saicooh/vlc-rpc/releases/download/v6.0.0/vlc-rpc-6.0.0-portable.exe) | Run a single file from any folder. The WebView2 loader is built in, so you can move the EXE without a separate DLL. Windows must already have the WebView2 Runtime. Settings stay in your user profile. |
 
-  Reopening the window is slower on purpose: version 6 closes it completely to free its memory, where version 5 kept it loaded. Both versions ran on the same Windows 11 PC with the same simulated movie and a simulated Discord. [How it was measured](docs/TAURI.md#compared-with-the-electron-version).
+Both editions use VLC and the Discord desktop app.
 
-  Version 5 cannot update itself to this one. Exit it from the tray, install 6.0.0 and then uninstall the old version. The first launch copies your settings, privacy rules, corrections and caches, and leaves the old files untouched.
+### Upgrading from 5.x
 
-### Minor Changes
+**Download this upgrade manually.** The 5.x updater cannot install 6.0.0.
 
-- Search saved corrections by artist, album, title or filename in Settings. Music corrections are grouped by artist and can apply across tracks on the same album with different guest credits. Matching now keeps letters from non-Latin alphabets. If an older correction lost those letters, save it again to match the full name.
+1. Exit the old app from its tray menu. Closing the window alone can leave it running.
+2. Install or run 6.0.0. On first launch, it copies your settings, exclusions, saved corrections and music and video caches from `%APPDATA%\vlc-rpc` to `%APPDATA%\vlc-rpc-tauri`.
+3. Check your settings and Discord activity. If you installed 5.x, uninstall that copy from Windows Settings so both versions don't start at sign-in. If you used the portable edition, retire the old EXE.
 
-  Local covers use the image's actual format and links that Discord can display. When you turn off local uploads, your corrections and catalog artwork remain available.
+The original profile stays intact. After import the profiles are independent. If a file cannot be read, the app names it and stops the import before creating a partial profile. Fix the file and start the app again.
 
-  The app uses less memory in the tray. It keeps the window open in the background when you have unsaved edits to a correction, a layout or your VLC settings.
+### Discord activity and artwork
 
-### Patch Changes
+- When Discord accepts a thumbnail but shows a broken image, the app checks the preview served by Discord and retries it once. If it still fails, the app clears the broken card and publishes the next available image, such as the series poster or the VLC icon. Playback can continue without skipping to another episode.
+- The app skips failed image URLs for five minutes. Changing media or excluding a file cancels the pending image check. Each replacement goes through the playback and privacy checks again.
+- Cover uploads use the actual image format and respect each host's retention period. The app discards cached links from hosts that Discord cannot display and checks for expired artwork even while VLC is paused.
+- Cover images on Windows network shares and NAS devices now retain the server and share names when the app reads an image and saves its link. Spaces and non-ASCII characters in paths are decoded correctly.
+- With local uploads turned off, the app can still use manual corrections and catalog artwork. Embedded covers and captured frames stay on your computer.
+- When Discord closes or disconnects, the app retries after five seconds and gradually increases the delay to one minute. You can reconnect immediately. Concurrent requests share one login, and a rejected activity leaves a healthy connection open.
 
-- 1ae8bf4: Discord Rich Presence keeps trying to reconnect until Discord returns. The wait between attempts starts at five seconds and grows to one minute. You can still reconnect immediately. The app shares a single login across requests and keeps a working connection when Discord rejects an activity.
+### Music, video and saved corrections
+
+- Search corrections in Settings by artist, album, title or filename. Music is grouped by lead artist, with separate sections for untagged music, series, movies and other videos.
+- One album correction applies across tracks with different artist line-ups, including multiple artist tags joined by VLC and guests listed with `feat.`, `ft.` or `featuring`. The track keeps its full credit. Older corrections remain searchable by guest, and an exact guest match takes priority among older entries.
+- Matching and correction keys preserve letters from non-Latin scripts. If a previous version dropped letters from a saved music correction, save it again to include the full name.
+- Episode filenames such as `日本語.S01E03.mkv` keep the complete title. The app also checks for video corrections saved under the previously shortened title.
+
+### Window, tray and updates
+
+- Closing the window releases WebView2 while the native tray continues to update Discord. Unsaved edits to corrections, layouts and VLC settings keep the window in memory until you save or discard them.
+- The app distinguishes a manual launch from Windows sign-in. If the tray icon cannot be created, the main window opens so you can still reach the controls.
+- The playback clock and progress bar update without a continuous animation. The app reuses VLC connections, avoids redundant playlist reads and limits how much memory cached images can use.
+- Installed copies check future installers against the SHA-256 digest published by GitHub before running them on request. Portable copies open the release page so you can replace the EXE yourself.
+
+### Performance compared with 5.3.1
+
+| Measurement | 5.3.1 | 6.0.0 |
+| --- | ---: | ---: |
+| Installer download | 117.6 MB | 4.1 MB |
+| Installed size | 400.7 MB | 10.7 MB |
+| Processes in the tray | 4 | 1 |
+| Memory in the tray during playback | 113.6 MiB | 6.0 MiB |
+| Memory in the tray after using the window | 111.0 MiB | 7.7 MiB |
+| Memory with the window open | 113.1 MiB | 69.5 MiB |
+| CPU time per minute in the tray during playback | 989 ms | 44 ms |
+| CPU time per minute in the tray with VLC closed | 318 ms | 28 ms |
+| CPU time per minute with the window open during playback | 17,707 ms | 507 ms |
+| Log data written per minute in the tray | 8.2 kB | 1.7 kB |
+| Launch to first Discord activity | 498 ms | 307 ms |
+| Launch to first window | 406 ms | 337 ms |
+| Reopen the window from the tray | 10 ms | 276 ms |
+
+Reopening the window takes longer because the app recreates it to save memory. These are medians from one Windows 11 PC with simulated VLC playback and Discord. Installed size excludes the shared WebView2 Runtime. [See the measurement method](https://github.com/Saicooh/vlc-rpc/blob/v6.0.0/docs/TAURI.md#compared-with-the-electron-version).
+
+### For contributors
+
+- Rust now handles Windows integration, Discord IPC, file access, networking and updates. The executable embeds the TypeScript presence rules as QuickJS bytecode. React runs in WebView2.
+- `bun run build:portable` builds the standalone EXE. `bun run build:win` builds both downloads with the Windows x64 MSVC target.
+- Desktop tests use an isolated profile and pass the Playwright port directly to WebView2 so the tests can run on elevated Windows runners.
+
+[All changes since 5.3.1](https://github.com/Saicooh/vlc-rpc/compare/v5.3.1...v6.0.0) · [Full changelog](https://github.com/Saicooh/vlc-rpc/blob/v6.0.0/CHANGELOG.md)
 
 ## 5.3.1
 

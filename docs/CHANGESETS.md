@@ -51,7 +51,9 @@ tag, then runs the desktop flow tests and builds the Windows binaries. Only a su
 gets its version commit and tag pushed together. Concurrent releases are queued, and tags are
 never overwritten.
 
-The workflow uploads all binaries and update metadata to a draft release before publishing it.
+The workflow uses the matching version section of `CHANGELOG.md` as the GitHub release notes.
+It checks for a nonempty section before tagging, then uploads the installer and portable EXE to
+a draft release before publishing it.
 If an upload fails, the draft stays unpublished: inspect and complete that draft manually before
 publishing it. A retry with the same version stops because its tag already exists. There is no
 Version Packages pull request, and merging to `main` releases nothing.

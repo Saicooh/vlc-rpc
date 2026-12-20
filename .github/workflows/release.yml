@@ -53,6 +53,12 @@ jobs:
           $version = $packageJson.version
           $tag = "v$version"
 
+          $changelog = Get-Content -LiteralPath CHANGELOG.md -Raw -Encoding utf8
+          $section = "(?ms)^## $([regex]::Escape($version))\r?\n(?<notes>.*?)(?=^## |\z)"
+          $notes = [regex]::Match($changelog, $section).Groups['notes'].Value.Trim()
+          if (!$notes) { throw "Missing release notes for $tag in CHANGELOG.md." }
+          Set-Content -LiteralPath "$env:RUNNER_TEMP/release-notes.md" -Value $notes -Encoding utf8
+
           Write-Host "::notice::Version: $version"
           Write-Host "::notice::Tag: $tag"
 
@@ -113,7 +119,7 @@ jobs:
         run: |
           gh release create "$env:RELEASE_TAG" --draft --verify-tag `
             --title "VLC Discord RP $env:RELEASE_TAG" `
-            --notes "See [CHANGELOG.md](https://github.com/Saicooh/vlc-rpc/blob/main/CHANGELOG.md) for detailed changes." `
+            --notes-file "$env:RUNNER_TEMP/release-notes.md" `
             "dist/vlc-rpc-$env:RELEASE_VERSION-setup.exe" `
             "dist/vlc-rpc-$env:RELEASE_VERSION-portable.exe"
           if ($LASTEXITCODE -ne 0) { throw "Release upload failed; any draft stays unpublished." }
