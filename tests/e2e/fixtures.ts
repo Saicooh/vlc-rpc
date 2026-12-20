@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer as httpServer } from "node:http"
-import { type Socket, createServer as ipcServer } from "node:net"
+import { type Socket, createServer as netServer } from "node:net"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -16,38 +16,51 @@ interface RpcMessage {
 	args?: { activity?: { details?: string; state?: string } }
 }
 
+// WebView2 can load the app without writing DevToolsActivePort on Windows runners.
+// Ask the OS for a free loopback port and hand it to both WebView2 and Playwright.
+async function webviewPort(): Promise<number> {
+	const listener = netServer()
+	listener.listen(0, "127.0.0.1")
+	await once(listener, "listening")
+	const address = listener.address()
+	await new Promise<void>((done, fail) => listener.close((error) => (error ? fail(error) : done())))
+	if (!address || typeof address === "string") throw new Error("Missing WebView2 port")
+	return address.port
+}
+
 export class Session {
 	private launchedAt = 0
 	firstActivityMs?: number
 	private native?: ChildProcess
 	private browser?: Browser
+	private debugPort = 0
 
 	private async attach() {
-		const portFile = join(this.root, "profile/WebView2/EBWebView/DevToolsActivePort")
+		const endpoint = `http://127.0.0.1:${this.debugPort}`
+		const deadline = performance.now() + 15_000
 		let error: unknown
-		for (let i = 0; i < 120; i++) {
-			if (this.native?.exitCode !== null) break
+		while (this.native?.exitCode === null && performance.now() < deadline) {
+			let browser: Browser | undefined
 			try {
-				const port = Number((await readFile(portFile, "utf8")).split("\n")[0])
-				const endpoint = `http://127.0.0.1:${port}`
-				const browser = await chromium.connectOverCDP(endpoint, { timeout: 1500 })
-				this.browser = browser
+				browser = await chromium.connectOverCDP(endpoint, { timeout: 1500 })
 				const context = browser.contexts()[0]
 				if (!context) throw new Error("Missing WebView2 context")
 				const page = context.pages()[0] ?? (await context.waitForEvent("page", { timeout: 2000 }))
 				await page.waitForFunction(() => Boolean(window.api?.vlc), undefined, { timeout: 5000 })
 				await page.waitForLoadState("domcontentloaded", { timeout: 3000 })
 				page.on("pageerror", (err) => console.error("WebView2:", err.message))
+				this.browser = browser
 				this.page = page
 				return
 			} catch (reason) {
 				error = reason
+				await browser?.close().catch(() => {})
 				await delay(100)
 			}
 		}
 		const log = await readFile(join(this.root, "profile/desktop.log"), "utf8").catch(() => "")
 		throw new Error(
-			`WebView2 did not start. Exit ${this.native?.exitCode} ${error} ${log.slice(-1500)}`,
+			`Could not attach to WebView2 at ${endpoint}. Exit ${this.native?.exitCode} ${error} ${log.slice(-1500)}`,
 		)
 	}
 	async zoom(factor: 1 | 2) {
@@ -147,7 +160,7 @@ export class Session {
 		response.setHeader("Content-Type", "application/json")
 		response.end(request.url?.includes("playlist") ? this.playlist : this.rawStatus)
 	})
-	private readonly discord = ipcServer((socket) => {
+	private readonly discord = netServer((socket) => {
 		if (!this.discordOnline) {
 			socket.destroy()
 			return
@@ -223,6 +236,7 @@ export class Session {
 	}
 
 	private async launch(trayOnly = false): Promise<void> {
+		this.debugPort = await webviewPort()
 		this.launchedAt = performance.now()
 		this.native = spawn(
 			resolve(process.env.VLC_RPC_E2E_BINARY ?? "src-tauri/target/debug/vlc-rpc.exe"),
@@ -234,7 +248,7 @@ export class Session {
 					VLC_RPC_E2E_ROOT: this.root,
 					VLC_RPC_E2E_PIPE: this.pipe,
 					VLC_RPC_E2E_PORT: String(this.port),
-					WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=0",
+					WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${this.debugPort}`,
 				},
 				stdio: ["pipe", "inherit", "inherit"],
 				windowsHide: true,
