@@ -1,29 +1,31 @@
-import { execFileSync } from "node:child_process"
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { run } from "@tauri-apps/cli"
 
+// Select the static WebView2 loader even when rustc itself runs on a GNU host.
+const triple = "x86_64-pc-windows-msvc"
+const portableOnly = process.argv.includes("--portable-only")
 const { version } = JSON.parse(readFileSync("package.json", "utf8"))
-const source = resolve("src-tauri/target/release")
-const target = resolve("dist", `vlc-rpc-${version}`)
-mkdirSync("dist", { recursive: true })
-copyFileSync(
-	resolve(source, `bundle/nsis/VLC Discord RP_${version}_x64-setup.exe`),
-	`${target}-setup.exe`,
-)
+const source = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target", triple, "release")
+// Resolve output paths before Tauri changes the working directory to src-tauri.
+const output = resolve("dist")
+const target = resolve(output, `vlc-rpc-${version}`)
+process.env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS ??= "-C target-feature=+crt-static"
+await run([
+	"build",
+	"--target",
+	triple,
+	...(portableOnly ? ["--no-bundle"] : ["--bundles", "nsis"]),
+	"--",
+	"--locked",
+])
 
-// The GNU WebView2 bindings link the loader dynamically. MSVC links it
-// statically, so official x64 builds can ship just the executable.
-const host = execFileSync("rustc", ["-vV"], { encoding: "utf8" })
-if (host.includes("host: x86_64-pc-windows-gnu")) {
-	const portable = `${target}-portable`
-	mkdirSync(portable, { recursive: true })
-	const files = ["vlc-rpc.exe", "WebView2Loader.dll"]
-	for (const file of files) copyFileSync(resolve(source, file), resolve(portable, file))
-	// Git Bash puts GNU tar first on PATH. It cannot write ZIP files.
-	const tar = resolve(process.env.SystemRoot ?? "C:/Windows", "System32/tar.exe")
-	execFileSync(tar, ["-a", "-cf", `${portable}.zip`, "-C", portable, ...files])
-} else if (host.includes("host: x86_64-pc-windows-msvc")) {
-	copyFileSync(resolve(source, "vlc-rpc.exe"), `${target}-portable.exe`)
-} else {
-	throw new Error("Use the Windows x64 toolchain to package VLC Discord RP.")
+mkdirSync(output, { recursive: true })
+copyFileSync(resolve(source, "vlc-rpc.exe"), `${target}-portable.exe`)
+console.log(`Portable executable: ${target}-portable.exe`)
+if (!portableOnly) {
+	copyFileSync(
+		resolve(source, `bundle/nsis/VLC Discord RP_${version}_x64-setup.exe`),
+		`${target}-setup.exe`,
+	)
 }

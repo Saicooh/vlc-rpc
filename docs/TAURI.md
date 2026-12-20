@@ -2,7 +2,7 @@
 
 ## Trying this branch
 
-Exit VLC Discord RP from the tray before switching versions. The portable build is the simplest way to try the new host without registering a Windows startup entry. Keep both files together when using the GNU portable ZIP. The installed and portable builds need the Microsoft Edge WebView2 runtime. The NSIS installer can bootstrap it.
+Exit VLC Discord RP from the tray before switching versions. The portable build is the simplest way to try the new host without registering a Windows startup entry. The installed and portable builds need the Microsoft Edge WebView2 runtime. The NSIS installer can bootstrap it.
 
 The first launch copies four JSON files from `%APPDATA%\vlc-rpc` into `%APPDATA%\vlc-rpc-tauri`. They contain your settings, manual corrections, music cache and video cache. The copy is staged and renamed as a directory only after every existing file parses. A failed import leaves the source untouched and shows a dialog naming the unreadable file. Fix or move that file before relaunching. Treat both profiles as private because the settings include VLC's HTTP password.
 
@@ -17,7 +17,7 @@ After import the two profiles are independent. Switching back means exiting the 
 
 ## Building and testing
 
-Use the Windows x64 MSVC Rust toolchain with the C++ desktop workload and Windows SDK for release builds. A GNU x64 Rust toolchain with MinGW-w64 also works. Put the matching compiler, Cargo, Bun and Node on PATH.
+Use the Windows x64 MSVC Rust target with the C++ desktop workload and the Windows SDK for release builds. Put the compiler, Cargo, Bun and Node on PATH. If your Rust host uses GNU, keep MinGW-w64 available for build scripts and add the release target with `rustup target add x86_64-pc-windows-msvc`.
 
 ```sh
 bun install --frozen-lockfile
@@ -25,10 +25,13 @@ bun run dev
 bun run test
 bun run test:rust
 bun run test:e2e
+bun run build:portable
 bun run build:win
 ```
 
-The default Windows build creates a setup executable and a portable build in `dist`. MSVC links the WebView2 loader statically. GNU includes the loader DLL beside the executable in a ZIP. The AcoustID key is embedded only in the private engine bundle when supplied at build time. The build embeds fpcalc and extracts it to a temporary directory only for fingerprinting. No key means the acoustic lookup is skipped.
+`build:portable` produces a single `dist/vlc-rpc-<version>-portable.exe`. Both packaging commands target MSVC so the executable includes the WebView2 loader. You can move the EXE by itself to any Windows x64 machine with the WebView2 Runtime. `build:win` also creates an installer that can download the runtime if needed.
+
+The AcoustID key is embedded only in the private engine bundle when supplied at build time. The build embeds fpcalc and extracts it to a temporary directory only for fingerprinting. No key means the acoustic lookup is skipped.
 
 For development, restart `bun run dev` after editing the shared rules or renderer. The desktop command builds both assets before compiling Rust. Direct Cargo commands need `bun run build:assets` first. The previous host remains available through `bun run dev:electron` and `bun run build:win:electron` for comparison.
 

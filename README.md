@@ -29,7 +29,7 @@ You also need VLC and the Discord desktop app. In Discord, enable **Settings →
 
 On first run, the app helps you enable VLC's HTTP interface. **Close VLC before setup and reopen it afterward** so VLC reads the new settings. The app uses a password to connect to VLC on your own computer. If port 9080 is already in use, change it in the app's Settings while VLC is closed, then reopen VLC.
 
-The installer can start with Windows. The portable build runs from any folder and keeps its settings in your user profile. An internet connection is needed for artwork, episode lookups, and updates; VLC playback information is read locally.
+The installer can start with Windows. The portable build is a single EXE that uses the WebView2 Runtime on Windows and keeps its settings in your user profile. An internet connection is needed for artwork, episode lookups, and updates. VLC playback information is read locally.
 
 ## Using the app
 
