@@ -248,7 +248,7 @@ export class Session {
 					VLC_RPC_E2E_ROOT: this.root,
 					VLC_RPC_E2E_PIPE: this.pipe,
 					VLC_RPC_E2E_PORT: String(this.port),
-					WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${this.debugPort}`,
+					VLC_RPC_E2E_CDP_PORT: String(this.debugPort),
 				},
 				stdio: ["pipe", "inherit", "inherit"],
 				windowsHide: true,

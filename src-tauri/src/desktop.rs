@@ -112,12 +112,31 @@ pub fn show(app: &AppHandle) {
     });
 }
 
+// Setting any flag replaces Tauri's defaults. Keep them alongside the GPU setting.
+const BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu";
+
+#[cfg(feature = "e2e")]
+fn test_browser_args() -> std::io::Result<String> {
+    // Elevated Windows runners ignore WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS.
+    // Pass only the test session's numeric port through WebView2's native options.
+    let port = std::env::var("VLC_RPC_E2E_CDP_PORT")
+        .ok()
+        .and_then(|s| s.parse::<std::num::NonZeroU16>().ok())
+        .ok_or_else(|| std::io::Error::other("Missing or invalid WebView2 test port"))?;
+    Ok(format!("{BROWSER_ARGS} --remote-debugging-port={port}"))
+}
+
 fn show_inner(app: &AppHandle) -> tauri::Result<()> {
     let window = if let Some(existing) = app.get_webview_window("main") {
         existing
     } else {
         let profile = app.state::<Profile>();
         let opener = app.clone();
+        #[cfg(feature = "e2e")]
+        let browser_args = &test_browser_args()?;
+        #[cfg(not(feature = "e2e"))]
+        let browser_args = BROWSER_ARGS;
         let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
             .title("VLC Discord RP")
             .inner_size(900., 680.)
@@ -127,12 +146,7 @@ fn show_inner(app: &AppHandle) -> tauri::Result<()> {
             .visible(false)
             .disable_drag_drop_handler()
             .browser_accelerator_keys(cfg!(debug_assertions))
-            // Setting any flag replaces the defaults, so the first one repeats
-            // them. This page has nothing to accelerate, and without a GPU process
-            // the window paints in a third of the time and holds less memory.
-            .additional_browser_args(
-                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu",
-            )
+            .additional_browser_args(browser_args)
             .background_color(tauri::window::Color(0, 0, 0, 255))
             .data_directory(profile.root.join("WebView2"))
             .on_navigation(|url| {
